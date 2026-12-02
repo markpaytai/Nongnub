@@ -263,15 +263,20 @@ const payTh=p=>p==="scan"?"โอน":"เงินสด";
 
 /* ---------- conversation ---------- */
 function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who:"me",t});const s=norm(t),f=ui.flow;
-  if(/ยกเลิก/.test(s)&&f&&f.type!=="special"){ui.flow=null;say("ยกเลิกแล้วค่ะ");return}
+  if(f&&f.order&&f.type!=="special"){const hit=parseOrder(t).lines.length;
+    if(hit&&REMOVE.test(s))return removeFromBill(f.order,t);
+    if(hit)return addToBill(f.order,t);
+    if(f.type==="askPay"&&/(สั่งเพิ่ม|เพิ่ม|เอาอีก|ขออีก)/.test(s)&&!SCAN.test(s)&&!CASH.test(s))return say("สั่งอะไรเพิ่มคะ บอกได้เลยค่ะ")}
+  if(/ยกเลิก/.test(s)&&f&&f.type!=="special"){ui.flow=null;closeOv();say("ยกเลิกบิลแล้วค่ะ");return}
   if(f){
-    if(f.type==="confirm"){{const o2=parseOrder(t);if(o2.lines.length&&!/(ใช่|ถูก|ยืนยัน|ตกลง|คอนเฟิร์ม)/.test(s))return startOrder(t)}
+    if(f.type==="confirm"){
       if(NO.test(s)){ui.flow=null;say("โอเคค่ะ ยกเลิกบิลนี้ พูดออเดอร์ใหม่ได้เลยค่ะ");return}
       if(YES.test(s))return goPay(f.order);const o2=parseOrder(t);if(o2.lines.length)return startOrder(t);return say("ขอโทษค่ะ ตอบว่า ใช่ หรือ ไม่ใช่ ได้เลยค่ะ")}
     if(f.type==="special"){const o=f.order;if(NO.test(s)){o.lines.forEach(l=>{if(l.special){l.total=l.normal;l.special=false}});say(`ปรับเป็นราคาปกติ ${fm(tot(o))} บาทค่ะ`)}
       else if(YES.test(s))say(`โอเคค่ะ ใช้ราคาพิเศษ ${fm(tot(o))} บาท`);else return say("ใช้ราคาพิเศษไหมคะ ตอบว่า ใช่ หรือ เอาปกติ ค่ะ");
       ui.flow=null;if(o.pay)return goPay(o);return askPay(o)}
-    if(f.type==="askPay"){if(SCAN.test(s)){f.order.pay="scan";return goPay(f.order)}if(CASH.test(s)){f.order.pay="cash";return goPay(f.order)}return say("จ่ายเงินสดหรือสแกนคะ")}
+    if(f.type==="askPay"){if(SCAN.test(s)){f.order.pay="scan";return goPay(f.order)}if(CASH.test(s)){f.order.pay="cash";return goPay(f.order)}
+      if(ENOUGH.test(s)||NO.test(s))return say(`รวม ${fm(tot(f.order))} บาท จ่ายเงินสดหรือสแกนคะ`);return say("จะสั่งเพิ่มไหมคะ หรือจ่ายเงินสดหรือสแกนคะ")}
     if(f.type==="pay"){if(/(รับ|ได้|เรียบร้อย|แล้ว|โอเค|ok)/.test(s))return finish(f.order);if(/(ยกเลิก|ไม่)/.test(s)){ui.flow=null;closeOv();return say("ยกเลิกบิลแล้วค่ะ")}return say("รับเงินแล้วบอกว่า รับเงินแล้ว ได้เลยค่ะ")}
     if(f.type==="menu"){const nx=parseMenu(t),isNew=/เพิ่ม|เมนู/.test(s)||(nx.name&&nx.price&&nx.name!==f.item.name);
       if(isNew&&nx.name&&nx.name!==f.item.name){saveMenu(f.item,true);return startMenu(t,`บันทึก${f.item.name}แล้วค่ะ ต่อไป `)}
@@ -293,7 +298,29 @@ function startOrder(t){const o=parseOrder(t);
   if(sp){ui.flow={type:"special",order:o};return say(`${sp.name}ปกติ ${fm(sp.normal)} บาท อันนี้เป็นราคาพิเศษ ${fm(sp.total)} บาท${o.pay?" "+payTh(o.pay):""} ใช่ไหมคะ`)}
   if(o.pay){ui.flow={type:"confirm",order:o};return say(`${say$(o)} ${payTh(o.pay)} ถูกต้องไหมคะ`)}
   askPay(o)}
-function askPay(o){ui.flow={type:"askPay",order:o};say(`รวม ${fm(tot(o))} บาท จ่ายเงินสดหรือสแกนคะ`)}
+function askPay(o,pre){ui.flow={type:"askPay",order:o};say(`${pre||""}รวม${pre?"ทั้งหมด":""} ${fm(tot(o))} บาท สั่งเพิ่มไหมคะ หรือจ่ายเงินสดหรือสแกนคะ`)}
+/* ---------- adding to / taking off the bill that is still open ---------- */
+const ENOUGH=/(พอแล้ว|แค่นี้|เท่านี้|ครบแล้ว|หมดแล้ว|ไม่มีแล้ว|ไม่สั่งเพิ่ม|ไม่เพิ่ม|คิดเงิน|เช็คบิล|เก็บเงิน|ไม่มีอะไรเพิ่ม)/;
+const REMOVE=/(ไม่เอา|เอาออก|เอา.*ออก|ลบ|ตัด|ยกเลิก)/;
+function lineSay(lines){return lines.map(l=>`${l.name} ${l.qty} ${l.unit}`.trim()).join(" ")}
+function addToBill(o,t){const o2=parseOrder(t);
+  o2.lines.forEach(l=>{const m=o.lines.find(x=>x.name===l.name&&!x.special&&!l.special&&x.price===l.price&&(x.note||"")===(l.note||""));
+    if(m){m.qty+=l.qty;m.total+=l.total;m.normal+=l.normal}else o.lines.push(l)});
+  if(o2.pay)o.pay=o2.pay;closeOv();
+  const pre=`เพิ่ม${lineSay(o2.lines)} `,sp=o2.lines.find(l=>l.special);
+  if(sp){ui.flow={type:"special",order:o};return say(`${pre}${sp.name}ปกติ ${fm(sp.normal)} บาท อันนี้เป็นราคาพิเศษ ${fm(sp.total)} บาท ใช่ไหมคะ`)}
+  if(o.pay==="scan"&&ui.flow&&ui.flow.type==="pay"){ui.flow={type:"pay",order:o};say(`${pre}รวมทั้งหมด ${fm(tot(o))} บาท สแกนจ่ายได้เลยค่ะ`);return openQR(o)}
+  if(o.pay){ui.flow={type:"confirm",order:o};return say(`${pre}รวมทั้งหมด ${fm(tot(o))} บาท ${payTh(o.pay)} ถูกต้องไหมคะ`)}
+  askPay(o,pre)}
+function removeFromBill(o,t){const o2=parseOrder(t),gone=[];const hasQty=/\d/.test(norm(t));
+  o2.lines.forEach(l=>{const base=l.name;const i=o.lines.findIndex(x=>x.name===base||x.name.startsWith(base)||base.startsWith(x.name));if(i<0)return;const x=o.lines[i];
+    if(hasQty&&l.qty<x.qty){const unit=x.total/x.qty;x.qty-=l.qty;x.total=unit*x.qty;x.normal=x.price*x.qty;gone.push(`${x.name} ${l.qty}`)}else{o.lines.splice(i,1);gone.push(x.name)}});
+  if(!gone.length)return say("ในบิลไม่มีรายการนี้ค่ะ");
+  if(!o.lines.length){ui.flow=null;closeOv();return say(`เอา${gone.join(" ")}ออกแล้ว บิลว่างแล้วค่ะ สั่งใหม่ได้เลยค่ะ`)}
+  closeOv();const pre=`เอา${gone.join(" ")}ออกแล้ว `;
+  if(o.pay==="scan"&&ui.flow&&ui.flow.type==="pay"){say(`${pre}รวมทั้งหมด ${fm(tot(o))} บาท สแกนจ่ายได้เลยค่ะ`);return openQR(o)}
+  if(o.pay){ui.flow={type:"confirm",order:o};return say(`${pre}รวมทั้งหมด ${fm(tot(o))} บาท ${payTh(o.pay)} ถูกต้องไหมคะ`)}
+  askPay(o,pre)}
 function goPay(o){if(o.pay==="cash")return finish(o);ui.flow={type:"pay",order:o};say(`สแกนจ่าย ${fm(tot(o))} บาทได้เลยค่ะ`);openQR(o)}
 function finish(o){const b={id:"b"+Date.now(),at:new Date().toISOString(),lines:o.lines,total:tot(o),pay:o.pay||"cash",special:o.lines.some(l=>l.special)};
   D.bills.push(b);save();ui.flow=null;closeOv();say(`บันทึกบิล ${fm(b.total)} บาท ${payTh(b.pay)} เรียบร้อยค่ะ`)}
@@ -442,7 +469,7 @@ const SAMPLES=["ชาเย็น 2 แก้ว หวานน้อย ล�
 function ctxChips(){const f=ui.flow;if(!f)return [];
   if(f.type==="confirm"||f.type==="menu"||f.type==="close")return [["ใช่","k"],["ไม่ใช่","n"]];
   if(f.type==="special")return [["ใช่","k"],["ไม่ใช่ เอาปกติ","n"]];
-  if(f.type==="askPay")return [["เงินสด","k"],["สแกน","k"],["ยกเลิก","n"]];
+  if(f.type==="askPay")return [["เงินสด","k"],["สแกน","k"],["ตำปูปลาร้าเพิ่ม 1","k"],["ไม่เอาตำไทย","n"],["ยกเลิก","n"]];
   if(f.type==="pay")return [["รับเงินแล้ว","k"],["ยกเลิก","n"]];return []}
 function assistant(){const f=ui.flow,o=f&&f.order;
   const bill=o?`<div class="bill"><h4>บิลปัจจุบัน${o.pay?" · "+payTh(o.pay):""}</h4>${o.lines.map(l=>`<div class="bl"><span>${esc(l.name)} × ${l.qty}${l.special?'<span class="tag">ราคาพิเศษ</span>':""}${l.note?`<small> · ${esc(l.note)}</small>`:""}</span><b>${fm(l.total)}</b></div>`).join("")}<div class="btot"><span>รวม</span><span>฿${fm(tot(o))}</span></div></div>`
