@@ -158,18 +158,34 @@ const sum=(a,f)=>a.reduce((s,b)=>s+(f?f(b):b.total),0);
 /* ---------- voice out ---------- */
 let thVoice=null;function pickVoice(){try{thVoice=speechSynthesis.getVoices().find(v=>/th/i.test(v.lang))||null}catch(e){}}
 try{pickVoice();speechSynthesis.onvoiceschanged=pickVoice}catch(e){}
-function say(t){ui.conv.push({who:"bot",t});render();if(!D.voice)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
+let sayId=0;
+function say(t){const id=++sayId;
+  if(ui.listening&&rec){heard="";ui.auto=false;try{rec.abort()}catch(e){}ui.listening=false}   // never listen while talking
+  ui.conv.push({who:"bot",t});render();
+  let done=false;const after=()=>{if(done||id!==sayId)return;done=true;autoListen()};
+  if(!D.voice){setTimeout(after,0);return}
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;
+    u.onend=after;u.onerror=after;speechSynthesis.speak(u);
+    setTimeout(()=>{if(!done){try{speechSynthesis.cancel()}catch(e){}after()}},1500+t.length*110)}   // backup: some browsers never fire onend
+  catch(e){after()}}
+/* reopen the mic 0.2 s after น้อง finishes talking, so the shop can just answer */
+function autoListen(){const id=sayId;if(!ui.handsFree||D.handsFree===false||ui.listening||document.hidden)return;
+  setTimeout(()=>{if(!ui.listening&&id===sayId&&!speechSynthesis.speaking)listen(true)},200)}
 function toast(t){const o=document.createElement("div");o.className="toast";o.textContent=t;scr.appendChild(o);setTimeout(()=>o.remove(),2400)}
 
 /* ---------- voice in ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,heard="";
-function listen(){if(ui.listening){try{rec.stop()}catch(e){}return}
+function listen(auto){if(ui.listening){ui.handsFree=false;try{rec.stop()}catch(e){}return}
+  if(!auto)ui.handsFree=true;   // a tap on the mic turns on hands-free talk; tapping while listening turns it off
   if(!SR){toast("เบราว์เซอร์นี้ไม่มีระบบฟังเสียง ใช้ปุ่มทดสอบแทนนะคะ");return}
   try{speechSynthesis.cancel()}catch(e){}
   rec=new SR();rec.lang="th-TH";rec.interimResults=true;rec.maxAlternatives=1;heard="";
   rec.onresult=e=>{heard=[...e.results].map(r=>r[0].transcript).join("");const h=$("#heard");if(h)h.textContent="กำลังฟัง: "+heard};
-  rec.onerror=e=>{ui.listening=false;render();toast(e.error==="not-allowed"||e.error==="service-not-allowed"?"ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย":"ไม่ได้ยินเสียง ลองอีกครั้งนะคะ")};
-  rec.onend=()=>{ui.listening=false;render();if(heard.trim())handle(heard.trim())};
+  rec.onerror=e=>{ui.listening=false;if(e.error==="aborted")return;
+    if(e.error==="not-allowed"||e.error==="service-not-allowed"){ui.handsFree=false;render();return toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}
+    render();if(!ui.auto)toast("ไม่ได้ยินเสียง ลองอีกครั้งนะคะ")};
+  rec.onend=()=>{ui.listening=false;const h=heard.trim();heard="";render();if(h)handle(h);else if(ui.auto){const x=$("#heard");if(x)x.textContent="เงียบไป เลยปิดไมค์ให้ค่ะ แตะไมค์เพื่อคุยต่อ"}};
+  ui.auto=!!auto;
   try{rec.start();ui.listening=true;render()}catch(e){toast("เปิดไมค์ไม่ได้ ใช้ปุ่มทดสอบแทนนะคะ")}}
 
 /* ---------- understanding Thai orders ---------- */
@@ -211,9 +227,12 @@ function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who
     if(f.type==="pay"){if(/(รับ|ได้|เรียบร้อย|แล้ว|โอเค|ok)/.test(s))return finish(f.order);if(/(ยกเลิก|ไม่)/.test(s)){ui.flow=null;closeOv();return say("ยกเลิกบิลแล้วค่ะ")}return say("รับเงินแล้วบอกว่า รับเงินแล้ว ได้เลยค่ะ")}
     if(f.type==="menu"){if(NO.test(s)){ui.flow=null;return say("ยกเลิกการเพิ่มเมนูค่ะ")}if(YES.test(s))return saveMenu(f.item);return startMenu(t)}
     if(f.type==="menuAsk")return startMenu(t);
+    if(f.type==="menuPrice"){if(NO.test(s)||/ยกเลิก/.test(s)){ui.flow=null;return say("ยกเลิกการเพิ่มเมนูค่ะ")}
+      if(/\d/.test(s))return startMenu(f.name+" "+t.replace(/[^\d.\sก-๙+]/g," ").replace(/^.*?(?=(ร้อน|เย็น|ปั่น|เล็ก|กลาง|ธรรมดา|พิเศษ|\d))/,""));return say(`บอกราคา${f.name}เป็นตัวเลขได้เลยค่ะ เช่น 40 บาท`)}
     if(f.type==="close"){if(NO.test(s)){ui.flow=null;return say("โอเคค่ะ ยังไม่ปิดร้าน")}if(YES.test(s))return doClose();return say("ปิดร้านเลยไหมคะ ตอบว่า ใช่ หรือ ไม่ใช่ ค่ะ")}}
   if(/ปิดร้าน/.test(s))return askClose();
-  if(/เพิ่มเมนู/.test(s))return startMenu(t);
+  if(/เพิ่มเมนู|เมนูใหม่/.test(s.replace(/\s+/g,"")))return startMenu(t);
+  if(/^(ขอ|ช่วย)?เพิ่ม/.test(s.replace(/\s+/g,""))&&!parseOrder(t).lines.length&&cleanName(parseMenu(t).name))return startMenu(t);
   if(statsQuery(s))return;
   if(/(ทอน|เครื่องคิดเลข)/.test(s)){render();return openCalc()}
   startOrder(t)}
@@ -228,16 +247,21 @@ function goPay(o){if(o.pay==="cash")return finish(o);ui.flow={type:"pay",order:o
 function finish(o){const b={id:"b"+Date.now(),at:new Date().toISOString(),lines:o.lines,total:tot(o),pay:o.pay||"cash",special:o.lines.some(l=>l.special)};
   D.bills.push(b);save();ui.flow=null;closeOv();say(`บันทึกบิล ${fm(b.total)} บาท ${payTh(b.pay)} เรียบร้อยค่ะ`)}
 /* menu by voice: "เพิ่มเมนู โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10" */
-function parseMenu(t){let s=String(t).replace(/[๐-๙]/g,c=>"๐๑๒๓๔๕๖๗๘๙".indexOf(c)).replace(/เพิ่มเมนู/,"").replace(/บาท/g," ").trim();
+/* words people say around a menu name that are not part of the name */
+const FILL=/(ครับผม|ครับ|คับ|ค่ะ|คะ|นะคะ|นะครับ|จ้ะ|จ้า|จ๊ะ|หน่อย|ด้วย|น้องนับเงิน|น้อง)/g;
+const LEAD=/^(ช่วย|ขอ|อยาก|จะ|เพิ่ม|เมนู|ใหม่|อีก|ชื่อ|ว่า|ให้|เอา|ใส่|ตั้ง|สร้าง|อัน|ตัว|คือ|เป็น|รายการ)+/;
+const TAIL=/(ราคา|แก้วละ|จานละ|ถ้วยละ|ชามละ|อันละ|ชิ้นละ|ถุงละ|ละ|บาท|เข้าไป|ไป|ที่|ด้วย)+$/;
+function cleanName(n){let x=String(n).replace(/\s+/g,"").replace(FILL,""),p;do{p=x;x=x.replace(LEAD,"").replace(TAIL,"")}while(x!==p);return x}
+function parseMenu(t){let s=String(t).replace(/[๐-๙]/g,c=>"๐๑๒๓๔๕๖๗๘๙".indexOf(c)).replace(FILL," ").replace(/บาท/g," ").trim();
   let large=0;s=s.replace(/(?:แก้ว)?ใหญ่\s*(?:บวก|เพิ่ม|\+)\s*(\d+)/,(m,a)=>{large=+a;return " "});
   const OPT="ร้อน|เย็น|ปั่น|เล็ก|กลาง|ธรรมดา|พิเศษ";const first=s.search(new RegExp("("+OPT+")|\\d"));
-  const name=(first<0?s:s.slice(0,first)).replace(/\s+/g,"").replace(/(ราคา|แก้วละ|จานละ|ละ)$/,"");const rest=first<0?"":s.slice(first);
+  const name=cleanName(first<0?s:s.slice(0,first));const rest=first<0?"":s.slice(first);
   const opts=[...rest.matchAll(new RegExp("("+OPT+")\\s*(\\d+)","g"))].map(m=>({n:m[1],p:+m[2]}));
   const price=opts.length?opts[0].p:+((rest.match(/\d+/)||[])[0]||0);
   return {id:"m"+Date.now(),name,price,opts,large,unit:/ตำ|ข้าว|ผัด|จาน/.test(name)?"จาน":"แก้ว"}}
-function startMenu(t){const raw=String(t).replace(/เพิ่มเมนู/,"").trim();
-  if(!raw){ui.flow={type:"menuAsk"};return say("บอกชื่อเมนูกับราคาได้เลยค่ะ เช่น โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10")}
-  const m=parseMenu(t);if(!m.name||!m.price){ui.flow={type:"menuAsk"};return say("ฟังชื่อหรือราคาไม่ครบค่ะ ลองพูดใหม่อีกครั้งนะคะ")}
+function startMenu(t){const m=parseMenu(t);
+  if(!m.name){ui.flow={type:"menuAsk"};return say("บอกชื่อเมนูกับราคาได้เลยค่ะ เช่น โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10")}
+  if(!m.price){ui.flow={type:"menuPrice",name:m.name};return say(`เมนู${m.name} ราคาเท่าไหร่คะ`)}
   ui.flow={type:"menu",item:m};const desc=m.opts.length?m.opts.map(o=>`${o.n} ${o.p}`).join(" "):`${m.price} บาท`;
   say(`ได้เมนู${m.name} ${desc}${m.large?` แก้วใหญ่บวก ${m.large}`:""} บันทึกเลยไหมคะ`)}
 function saveMenu(m){const i=D.menu.findIndex(x=>x.name===m.name);if(i>=0)D.menu[i]={...m,id:D.menu[i].id};else D.menu.push(m);save();ui.flow=null;
@@ -383,7 +407,7 @@ function top(){const T=todayBills();return `<div class="top"><div style="display
 function menuPane(){return `<div class="pane"><div class="card"><h3>เมนูในร้าน (${D.menu.length})</h3>${D.menu.map(m=>`<div class="mi"><div><b>${esc(m.name)}</b><small>${m.opts&&m.opts.length?m.opts.map(o=>`${esc(o.n)} ${o.p}`).join(" · ")+(m.large?` · แก้วใหญ่ +${m.large}`:""):"฿"+m.price+" / "+esc(m.unit||"ที่")}</small></div><span><button class="sbtn" data-edit="${m.id}">แก้</button> <button class="sbtn" data-del="${m.id}" style="color:var(--red)">ลบ</button></span></div>`).join("")}</div>
   <button class="bigbtn y" id="vmenu">🎤 เพิ่มเมนูด้วยเสียง</button>
   <div class="card" style="margin-top:10px"><h3>ตั้งค่าร้าน</h3><label class="l" for="pp">เบอร์ / เลขบัตร PromptPay</label><input class="f" id="pp" inputmode="numeric" value="${esc(D.promptpay)}">
-  <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="sbtn" id="savepp">บันทึก PromptPay</button><button class="sbtn" id="reset">ล้างยอดวันนี้</button><button class="sbtn" id="logout">ออกจากระบบ</button></div></div></div>`}
+  <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="sbtn" id="savepp">บันทึก PromptPay</button><button class="sbtn" id="hf">🎙️ เปิดไมค์เองหลังน้องพูด: ${D.handsFree===false?"ปิด":"เปิด"}</button><button class="sbtn" id="reset">ล้างยอดวันนี้</button><button class="sbtn" id="logout">ออกจากระบบ</button></div></div></div>`}
 function billsPane(){const T=todayBills().slice().reverse();return `<div class="pane"><div class="card"><h3>บิลวันนี้ · ฿${fm(sum(T))}</h3>${T.length?T.map(b=>`<div class="mi"><div><b>${b.lines.map(l=>esc(l.name)+" ×"+l.qty).join(", ")}</b><small>${new Date(b.at).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})} · ${payTh(b.pay)}${b.special?' <span class="tag">ราคาพิเศษ</span>':""}</small></div><b>฿${fm(b.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ยังไม่มีบิลวันนี้ ลองสั่งจากแท็บขายของ</p>`}</div>
   <button class="bigbtn" id="closeb2">🌙 ปิดร้านวันนี้ · ส่งสรุปเข้า LINE</button></div>`}
 function render(){if(!U){return login()}
@@ -396,7 +420,7 @@ function bind(){app.querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>hand
   app.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{ui.mode=b.dataset.mode;ui.bubOpen=false;render()});
   app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{ui.tab=b.dataset.tab;if(ui.tab==="bills")ui.hist={p:"day",back:0};render()});
   const on=(id,f)=>{const e=$("#"+id);if(e)e.onclick=f};
-  on("mic",listen);on("calcb",openCalc);on("closeb",()=>handle("ปิดร้าน"));on("closeb2",()=>{ui.tab="sell";handle("ปิดร้าน")});
+  on("mic",()=>listen());on("calcb",openCalc);on("closeb",()=>handle("ปิดร้าน"));on("closeb2",()=>{ui.tab="sell";handle("ปิดร้าน")});
   on("voiceb",()=>{D.voice=!D.voice;save();toast(D.voice?"เปิดเสียงน้องนับเงินแล้ว":"ปิดเสียงแล้ว (ยังแสดงข้อความ)");render()});
   on("vmenu",()=>{ui.tab="sell";ui.flow={type:"menuAsk"};say("บอกชื่อเมนูกับราคาได้เลยค่ะ เช่น โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10")});
   on("savepp",()=>{const v=$("#pp").value.replace(/\D/g,"");if(v.length!==10&&v.length!==13)return toast("ใส่เบอร์ 10 หลัก หรือเลขบัตร 13 หลัก");D.promptpay=v;save();toast("บันทึก PromptPay แล้ว")});
@@ -404,6 +428,7 @@ function bind(){app.querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>hand
   app.querySelectorAll("[data-hp]").forEach(b=>b.onclick=()=>{ui.hist={p:b.dataset.hp,back:0};render()});
   app.querySelectorAll("[data-hb]").forEach(b=>b.onclick=()=>{ui.hist.back=Math.max(0,ui.hist.back+ +b.dataset.hb);render()});
   on("hsay",()=>{const h=ui.hist;sayStats(h.p,h.back)});
+  on("hf",()=>{D.handsFree=D.handsFree===false;save();toast(D.handsFree?"น้องจะเปิดไมค์ให้เองหลังพูดจบ":"ต้องแตะไมค์เองทุกครั้ง");render()});
   on("logout",()=>{LS.set("nnn_user",null);U=null;ui.flow=null;render()});on("bubx",()=>{ui.bubOpen=false;render()});
   app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{D.menu=D.menu.filter(m=>m.id!==b.dataset.del);save();render()});
   app.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{const m=D.menu.find(x=>x.id===b.dataset.edit);
