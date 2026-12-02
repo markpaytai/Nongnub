@@ -174,17 +174,20 @@ function autoListen(){const id=sayId;if(!ui.handsFree||D.handsFree===false||ui.l
 function toast(t){const o=document.createElement("div");o.className="toast";o.textContent=t;scr.appendChild(o);setTimeout(()=>o.remove(),2400)}
 
 /* ---------- voice in ---------- */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,heard="";
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,heard="",lastRaw="";
+function dropOld(raw){const c=x=>x.replace(/\s+/g,"");let out=raw;
+  if(lastRaw){const a=c(raw),b=c(lastRaw);if(a.length>b.length&&a.startsWith(b)){let i=0,k=0;while(k<b.length&&i<raw.length){if(!/\s/.test(raw[i]))k++;i++}out=raw.slice(i)}}
+  dropOld.raw=raw;return out.trim()}
 function listen(auto){if(ui.listening){ui.handsFree=false;try{rec.stop()}catch(e){}return}
   if(!auto)ui.handsFree=true;   // a tap on the mic turns on hands-free talk; tapping while listening turns it off
   if(!SR){toast("เบราว์เซอร์นี้ไม่มีระบบฟังเสียง ใช้ปุ่มทดสอบแทนนะคะ");return}
   try{speechSynthesis.cancel()}catch(e){}
   rec=new SR();rec.lang="th-TH";rec.interimResults=true;rec.maxAlternatives=1;heard="";
-  rec.onresult=e=>{heard=[...e.results].map(r=>r[0].transcript).join("");const h=$("#heard");if(h)h.textContent="กำลังฟัง: "+heard};
+  rec.onresult=e=>{heard=dropOld([...e.results].map(r=>r[0].transcript).join(""));const h=$("#heard");if(h)h.textContent="กำลังฟัง: "+heard};
   rec.onerror=e=>{ui.listening=false;if(e.error==="aborted")return;
     if(e.error==="not-allowed"||e.error==="service-not-allowed"){ui.handsFree=false;render();return toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}
     render();if(!ui.auto)toast("ไม่ได้ยินเสียง ลองอีกครั้งนะคะ")};
-  rec.onend=()=>{ui.listening=false;const h=heard.trim();heard="";render();if(h)handle(h);else if(ui.auto){const x=$("#heard");if(x)x.textContent="เงียบไป เลยปิดไมค์ให้ค่ะ แตะไมค์เพื่อคุยต่อ"}};
+  rec.onend=()=>{ui.listening=false;const h=heard.trim();heard="";if(h&&dropOld.raw)lastRaw=dropOld.raw;render();if(h)handle(h);else if(ui.auto){const x=$("#heard");if(x)x.textContent="เงียบไป เลยปิดไมค์ให้ค่ะ แตะไมค์เพื่อคุยต่อ"}};
   ui.auto=!!auto;
   try{rec.start();ui.listening=true;render()}catch(e){toast("เปิดไมค์ไม่ได้ ใช้ปุ่มทดสอบแทนนะคะ")}}
 
@@ -193,7 +196,12 @@ const NUMW={"หนึ่ง":1,"เดียว":1,"สอง":2,"สาม":3,
 function norm(t){t=String(t).toLowerCase().replace(/[๐-๙]/g,c=>"๐๑๒๓๔๕๖๗๘๙".indexOf(c)).replace(/,/g,"");
   for(const [w,n] of Object.entries(NUMW))t=t.replace(new RegExp(w+"(?=\\s*(แก้ว|จาน|ที่|ถ้วย|ชิ้น|อัน|ห่อ|ขวด|ถุง|$|\\s))","g"),String(n));
   return t.replace(/\s+/g,"")}
-const YES=/^(ใช่|โอเค|ok|okay|ถูก|ถูกต้อง|ได้|ยืนยัน|ตกลง|เอา|ครับ|ค่ะ|คะ|จ้า|จ้ะ|เยส|yes)/,NO=/(ไม่ใช่|ไม่ถูก|ไม่เอา|ยกเลิก|เอาปกติ|ราคาปกติ|ไม่|no)/;
+/* yes / no in everyday speech: "อ๋อ บันทึกได้เลย คอนเฟิร์ม" is a yes, "ไม่ต้องบันทึก" is a no */
+function yn(s){const x=String(s).toLowerCase().replace(/\s+/g,"");
+  if(/(ไม่ใช่|ไม่ถูก|ไม่เอา|ไม่ได้|ไม่ต้อง|ไม่บันทึก|ไม่ยืนยัน|ยกเลิก|ผิด|เอาปกติ|ราคาปกติ|แก้ใหม่|^no$|^nope)/.test(x))return -1;
+  if(/(ใช่|โอเค|ok|ถูก|ได้|ยืนยัน|ตกลง|เอา|บันทึก|เซฟ|save|คอนเฟิร์ม|confirm|ชัวร์|แน่นอน|จัดไป|จัดเลย|เยส|yes|อือ|อืม|ครับ|คับ|ค่ะ|คะ|จ้า|จ้ะ|ฮะ|โอ)/.test(x))return 1;
+  if(/ไม่/.test(x))return -1;return 0}
+const YES={test:s=>yn(s)===1},NO={test:s=>yn(s)===-1};
 const SCAN=/(โอน|สแกน|คิวอาร์|qr|พร้อมเพย์|พร้อมเพ)/,CASH=/(เงินสด|จ่ายสด|สด|cash|แบงก์|เหรียญ)/;
 const NOTES=["หวานน้อย","หวานมาก","ไม่หวาน","ไม่เอาหวาน","เผ็ดน้อย","ไม่เผ็ด","เผ็ดมาก","เผ็ดๆ","แยกน้ำแข็ง","น้ำแข็งน้อย","ใส่ถุง","กลับบ้าน"];
 const UNITS="แก้ว|จาน|ที่|ถ้วย|ชิ้น|อัน|ห่อ|ขวด|ถุง";
@@ -218,7 +226,8 @@ const payTh=p=>p==="scan"?"โอน":"เงินสด";
 function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who:"me",t});const s=norm(t),f=ui.flow;
   if(/ยกเลิก/.test(s)&&f&&f.type!=="special"){ui.flow=null;say("ยกเลิกแล้วค่ะ");return}
   if(f){
-    if(f.type==="confirm"){if(NO.test(s)&&!YES.test(s.replace(/ไม่ใช่/,"x"))){ui.flow=null;say("โอเคค่ะ ยกเลิกบิลนี้ พูดออเดอร์ใหม่ได้เลยค่ะ");return}
+    if(f.type==="confirm"){{const o2=parseOrder(t);if(o2.lines.length&&!/(ใช่|ถูก|ยืนยัน|ตกลง|คอนเฟิร์ม)/.test(s))return startOrder(t)}
+      if(NO.test(s)){ui.flow=null;say("โอเคค่ะ ยกเลิกบิลนี้ พูดออเดอร์ใหม่ได้เลยค่ะ");return}
       if(YES.test(s))return goPay(f.order);const o2=parseOrder(t);if(o2.lines.length)return startOrder(t);return say("ขอโทษค่ะ ตอบว่า ใช่ หรือ ไม่ใช่ ได้เลยค่ะ")}
     if(f.type==="special"){const o=f.order;if(NO.test(s)){o.lines.forEach(l=>{if(l.special){l.total=l.normal;l.special=false}});say(`ปรับเป็นราคาปกติ ${fm(tot(o))} บาทค่ะ`)}
       else if(YES.test(s))say(`โอเคค่ะ ใช้ราคาพิเศษ ${fm(tot(o))} บาท`);else return say("ใช้ราคาพิเศษไหมคะ ตอบว่า ใช่ หรือ เอาปกติ ค่ะ");
