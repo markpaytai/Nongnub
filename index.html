@@ -144,9 +144,21 @@ const SHOPS=[{name:"ร้านกาแฟรถเข็นเจ๊พร",o
 const DEFMENU=[{id:"m1",name:"ชาเย็น",price:40,unit:"แก้ว",alias:["ชาไทย"]},{id:"m2",name:"อเมริกาโน่เย็น",price:45,unit:"แก้ว",alias:["อเมริกาโน่","อเมริกาโน"]},{id:"m3",name:"กาแฟเย็น",price:40,unit:"แก้ว"},{id:"m4",name:"กาแฟร้อน",price:35,unit:"แก้ว"},{id:"m5",name:"ตำไทย",price:50,unit:"จาน",alias:["ส้มตำไทย"]},{id:"m6",name:"ตำปูปลาร้า",price:50,unit:"จาน",alias:["ตำปูปลา","ส้มตำปูปลาร้า","ตำปู"]}];
 let U=LS.get("nnn_user",null),D=null,ui={mode:"app",tab:"sell",conv:[],flow:null,listening:false,bubOpen:false,bub:{x:290,y:420},await:null};
 const key=()=>"nnn_shop_"+U.line_user_id;
-function load(){D=LS.get(key(),null);if(!D){D={menu:DEFMENU.map(m=>({...m})),bills:seedHistory(),promptpay:"0812345678",voice:true};save()}
-  ui.conv=[{who:"bot",t:`สวัสดีค่ะ ${U.owner} วันนี้ขายอะไรดีคะ กดไมค์แล้วพูดได้เลย หรือกดปุ่มทดสอบด้านล่างก็ได้ค่ะ`}];dailyRecap()}
+function load(){D=LS.get(key(),null);if(!D){D={menu:DEFMENU.map(m=>({...m})),bills:seedHistory(),promptpay:"0812345678",voice:true};save()}ensureTeam();ui.seller=null;
+  ui.conv=[{who:"bot",t:`สวัสดีค่ะ ${isStaffLogin()?U.name+" (ช่วยขายร้าน"+U.shop+")":U.owner} วันนี้ขายอะไรดีคะ กดไมค์แล้วพูดได้เลย หรือกดปุ่มทดสอบด้านล่างก็ได้ค่ะ`}];dailyRecap()}
 function save(){LS.set(key(),D)}
+/* ---------- people in the shop ----------
+   owner  = logged in with LINE, owns menu / money / settings, gets the LINE summary
+   staff  = joined with the 6-digit shop code + own name + 4-digit PIN (no LINE needed)
+   On a shared phone the owner can hand over with "เปลี่ยนคนขาย" (staff PIN). */
+const newCode=()=>String(100000+Math.floor(Math.random()*900000));
+function ensureTeam(){let ch=false;if(!D.code){D.code=newCode();ch=true}if(!D.staff){D.staff=[];ch=true}if(!D.trialStart){D.trialStart=new Date().toISOString();ch=true}if(ch)save()}
+const isStaffLogin=()=>U&&U.role==="staff";
+const isOwner=()=>!isStaffLogin()&&!ui.seller;
+function seller(){if(ui.seller)return ui.seller;if(isStaffLogin())return {id:U.staffId,name:U.name};return {id:"owner",name:U.owner}}
+const byName=b=>b.by?b.by.name:U.owner;
+function staffActive(){if(!isStaffLogin())return true;const st=(D.staff||[]).find(x=>x.id===U.staffId);return !!(st&&st.active)}
+function trialLeft(){return Math.max(0,30-Math.floor((Date.now()-new Date(D.trialStart).getTime())/864e5))}
 function seedHistory(){const out=[],now=new Date();let s=U.line_user_id.split("").reduce((a,c)=>a*31+c.charCodeAt(0)>>>0,7)||7;const r=()=>(s=s*16807%2147483647)/2147483647;
   const items=DEFMENU;for(let d=1;d<=34;d++){const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()-d,9,0);const n=8+Math.floor(r()*14);
     for(let i=0;i<n;i++){const it=items[Math.floor(r()*items.length)],q=1+Math.floor(r()*2.2),at=new Date(day.getTime()+r()*9*36e5);
@@ -294,6 +306,7 @@ function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who
       if(/\d/.test(s))return startMenu(f.name+" "+t.replace(/[^\d.\sก-๙+]/g," ").replace(/^.*?(?=(ร้อน|เย็น|ปั่น|เล็ก|กลาง|ธรรมดา|พิเศษ|\d))/,""));return say(`บอกราคา${f.name}เป็นตัวเลขได้เลยค่ะ เช่น 40 บาท`)}
     if(f.type==="close"){if(NO.test(s)){ui.flow=null;return say("โอเคค่ะ ยังไม่ปิดร้าน")}if(YES.test(s))return doClose();return say("ปิดร้านเลยไหมคะ ตอบว่า ใช่ หรือ ไม่ใช่ ค่ะ")}}
   if(/ปิดร้าน/.test(s))return askClose();
+  if(!isOwner()&&/เพิ่มเมนู|เมนูใหม่|แก้ราคา|ลบเมนู/.test(s.replace(/\s+/g,"")))return say("เพิ่มหรือแก้เมนูให้เจ้าของร้านทำนะคะ");
   if(/เพิ่มเมนู|เมนูใหม่/.test(s.replace(/\s+/g,"")))return startMenu(t);
   if(/^(ขอ|ช่วย)?เพิ่ม/.test(s.replace(/\s+/g,""))&&!parseOrder(t).lines.length&&cleanName(parseMenu(t).name))return startMenu(t);
   if(statsQuery(s))return;
@@ -332,7 +345,7 @@ function removeFromBill(o,t){const o2=parseOrder(t),gone=[];const hasQty=/\d/.te
   if(o.pay){ui.flow={type:"confirm",order:o};return say(`${pre}รวมทั้งหมด ${fm(tot(o))} บาท ${payTh(o.pay)} ถูกต้องไหมคะ`)}
   askPay(o,pre)}
 function goPay(o){if(o.pay==="cash")return finish(o);ui.flow={type:"pay",order:o};say(`สแกนจ่าย ${fm(tot(o))} บาทได้เลยค่ะ`);openQR(o)}
-function finish(o){const b={id:"b"+Date.now(),at:new Date().toISOString(),lines:o.lines,total:tot(o),pay:o.pay||"cash",special:o.lines.some(l=>l.special)};
+function finish(o){const b={id:"b"+Date.now(),at:new Date().toISOString(),lines:o.lines,total:tot(o),pay:o.pay||"cash",special:o.lines.some(l=>l.special),by:seller()};
   D.bills.push(b);save();ui.flow=null;closeOv();say(`บันทึกบิล ${fm(b.total)} บาท ${payTh(b.pay)} เรียบร้อยค่ะ`)}
 /* menu by voice: "เพิ่มเมนู โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10" */
 /* words people say around a menu name that are not part of the name */
@@ -415,6 +428,7 @@ function statsQuery(s){if(!ASK.test(s)||/(เพิ่มเมนู)/.test(s))
   if(/เมื่อวานซืน/.test(s))back=2;else if(/เมื่อวาน/.test(s))back=1;
   if(/(อาทิตย์|สัปดาห์|วีค)/.test(s)){p="week";back=/(ที่แล้ว|ก่อน)/.test(s)?1:0}
   if(/เดือน/.test(s)){p="month";back=/(ที่แล้ว|ก่อน)/.test(s)?1:0}
+  if(!isOwner()&&(p!=="day"||back)){sayStats("day",0);return true}   // helpers hear today's total only
   ui.hist={p,back};sayStats(p,back);return true}
 /* first open of the day: tell yesterday's total (and last week's on Monday, last month's on the 1st) */
 function dailyRecap(){const k="nnn_recap_"+U.line_user_id,today=todayKey(new Date());if(LS.get(k,"")===today)return;LS.set(k,today);
@@ -423,12 +437,18 @@ function dailyRecap(){const k="nnn_recap_"+U.line_user_id,today=todayKey(new Dat
   const n=new Date();if(n.getDay()===1){const w=stats(range("week",1));if(w.n)parts.push(`อาทิตย์ที่แล้วรวม ${fm(w.total)} บาท`)}
   if(n.getDate()===1){const m=stats(range("month",1));if(m.n)parts.push(`เดือนที่แล้วรวม ${fm(m.total)} บาท`)}
   if(parts.length)ui.conv.push({who:"bot",t:"📊 "+parts.join(" · ")+" อยากรู้ยอดเมื่อไหร่ ถามได้เลยค่ะ เช่น “วันนี้ขายได้เท่าไหร่”"})}
-function histPane(){const h=ui.hist||(ui.hist={p:"day",back:0}),R=range(h.p,h.back),S=stats(R),c=h.back===0&&h.p!=="day"?compare(h.p):null;
+function bySellerCard(S){const m={};S.bills.forEach(b=>{const n=byName(b);m[n]=m[n]||{n:0,t:0};m[n].n++;m[n].t+=b.total});const e=Object.entries(m);
+  if(e.length<2&&!(D.staff||[]).length)return "";
+  return `<div class="card"><h3>👥 ยอดตามคนขาย</h3>${e.sort((a,b)=>b[1].t-a[1].t).map(([n,v])=>`<div class="topi"><em>${esc(n.replace(/^[เแโใไ]/,"").slice(0,1))}</em><span style="flex:1">${esc(n)} <small style="color:var(--mute)">${v.n} บิล</small></span><b>฿${fm(v.t)}</b></div>`).join("")||'<p style="color:var(--mute);margin:0">ยังไม่มีบิล</p>'}</div>`}
+function histPane(){if(!isOwner())ui.hist={p:"day",back:0};const h=ui.hist||(ui.hist={p:"day",back:0}),R=range(h.p,h.back),S=stats(R),c=h.back===0&&h.p!=="day"?compare(h.p):null;
   let bars="";
   if(h.p!=="day"){const days=[];for(let d=new Date(R.s);d<R.e;d=new Date(d.getTime()+DAY))days.push(new Date(d));
     const vals=days.map(d=>stats({s:d,e:new Date(d.getTime()+DAY)}).total),mx=Math.max(1,...vals),tk=todayKey(new Date());
     bars=`<div class="card"><h3>${h.p==="week"?"รายวันในอาทิตย์":"รายวันในเดือน"}</h3><div class="bars">${days.map((d,i)=>`<div class="${todayKey(d)===tk?"today":""}" title="${thD(d)} ฿${fm(vals[i])}"><i style="height:${Math.round(vals[i]/mx*100)}%"></i>${h.p==="week"?["อา","จ","อ","พ","พฤ","ศ","ส"][d.getDay()]:(d.getDate()%5===1||days.length<10?d.getDate():"")}</div>`).join("")}</div></div>`}
-  const list=h.p==="day"?`<div class="card"><h3>บิล (${S.n})</h3>${S.n?S.bills.slice().reverse().map(b=>`<div class="mi"><div><b>${b.lines.map(l=>esc(l.name)+" ×"+l.qty).join(", ")}</b><small>${new Date(b.at).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})} · ${payTh(b.pay)}${b.special?' <span class="tag">ราคาพิเศษ</span>':""}</small></div><b>฿${fm(b.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ไม่มีบิล</p>`}</div>`:"";
+  const list=h.p==="day"?`<div class="card"><h3>บิล (${S.n})</h3>${S.n?S.bills.slice().reverse().map(b=>`<div class="mi"><div><b>${b.lines.map(l=>esc(l.name)+" ×"+l.qty).join(", ")}</b><small>${new Date(b.at).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})} · ${payTh(b.pay)} · ${esc(byName(b))}${b.special?' <span class="tag">ราคาพิเศษ</span>':""}</small></div><b>฿${fm(b.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ไม่มีบิล</p>`}</div>`:"";
+  if(!isOwner())return `<div class="pane"><div class="card"><div class="hbig"><small>ยอดขายวันนี้ (ทั้งร้าน)</small><b>฿${fm(S.total)}</b></div>
+   <div class="hgrid"><div><b>${S.n}</b><span>บิล</span></div><div><b>฿${fm(S.cash)}</b><span>เงินสด</span></div><div><b>฿${fm(S.scan)}</b><span>โอน</span></div></div>
+   <p style="color:var(--mute);font-size:14px;margin:10px 0 0;text-align:center">ยอดย้อนหลังดูได้เฉพาะเจ้าของร้าน</p></div>${bySellerCard(S)}${list}<button class="bigbtn" id="closeb2">🌙 ปิดร้านวันนี้ · ส่งสรุปเข้า LINE เจ้าของ</button></div>`;
   return `<div class="pane"><div class="hseg">${[["day","วัน"],["week","อาทิตย์"],["month","เดือน"]].map(([k,t])=>`<button data-hp="${k}" class="${h.p===k?"on":""}">${t}</button>`).join("")}</div>
   <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><button class="sbtn" data-hb="1" aria-label="ก่อนหน้า">◀</button><b style="font-size:18px">${esc(R.label)}</b><button class="sbtn" data-hb="-1" ${h.back===0?"disabled":""} aria-label="ถัดไป">▶</button></div>
    <div class="hbig"><small>ยอดขาย</small><b>฿${fm(S.total)}</b>${c!==null?`<br><span class="hcmp ${c>=0?"up":"dn"}">${c>=0?"▲":"▼"} ${Math.abs(c)}% เทียบ${R.prev}ช่วงเดียวกัน</span>`:""}</div>
@@ -436,7 +456,7 @@ function histPane(){const h=ui.hist||(ui.hist={p:"day",back:0}),R=range(h.p,h.ba
    <button class="bigbtn y" id="hsay" style="margin-top:10px">🔊 ให้น้องอ่านยอดให้ฟัง</button></div>
   ${bars}
   <div class="card"><h3>ขายดี</h3>${S.top.length?S.top.slice(0,5).map((t,i)=>`<div class="topi"><em>${i+1}</em><span style="flex:1">${esc(t.name)} <small style="color:var(--mute)">${t.qty} ${esc(t.unit||"ที่")}</small></span><b>฿${fm(t.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ยังไม่มีข้อมูล</p>`}</div>
-  ${list}${h.p==="day"&&h.back===0?`<button class="bigbtn" id="closeb2">🌙 ปิดร้านวันนี้ · ส่งสรุปเข้า LINE</button>`:""}</div>`}
+  ${bySellerCard(S)}${list}${h.p==="day"&&h.back===0?`<button class="bigbtn" id="closeb2">🌙 ปิดร้านวันนี้ · ส่งสรุปเข้า LINE</button>`:""}</div>`}
 
 /* ---------- LINE summary card ---------- */
 function period(p){const n=new Date(),s0=new Date(n.getFullYear(),n.getMonth(),n.getDate());let s=s0,label="รายวัน";
@@ -459,12 +479,14 @@ async function card(p){const P=period(p),c=document.createElement("canvas");c.wi
   y+=90;g.fillStyle="#3d1f14";g.font=F(400,40);g.fillText("จำนวนบิล",60,y);g.textAlign="right";g.font=F(700,48);g.fillText(P.n+" บิล",1020,y);g.textAlign="left";
   const top={};P.bills.forEach(b=>b.lines.forEach(l=>{top[l.name]=(top[l.name]||0)+l.qty}));const tops=Object.entries(top).sort((a,b)=>b[1]-a[1]).slice(0,3);
   y+=80;g.fillStyle="#7a5a50";g.font=F(400,32);g.fillText(tops.length?"ขายดี: "+tops.map(([n,q])=>`${n} ${q}`).join(" · "):"ยังไม่มีบิล",60,y);
+  const sl={};P.bills.forEach(b=>{const n=byName(b);sl[n]=(sl[n]||0)+b.total});const se=Object.entries(sl).sort((a,b)=>b[1]-a[1]);
+  if(se.length>1){y+=56;g.fillText("คนขาย: "+se.slice(0,3).map(([n,v])=>`${n} ฿${fm(v)}`).join(" · "),60,y)}
   g.fillStyle="#ffe3ec";g.fillRect(0,1070,1080,110);g.fillStyle="#c8125a";g.font=F(400,28);g.fillText("ส่งโดย น้องนับเงิน · "+U.line_user_id.slice(0,10)+"…",60,1135);
   return c.toDataURL("image/png")}
 async function openLine(p){closeOv();const L=document.createElement("div");L.className="line";L.id="line";scr.appendChild(L);
   const P=period(p),img=await card(p),tm=new Date().toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"});
   L.innerHTML=`<div class="lineh"><button class="sbtn" id="lx">‹ กลับ</button>${AV(36)}<div style="line-height:1.2"><b>น้องนับเงิน</b><br><small style="color:#888">บัญชีทางการ · ${esc(U.shop)}</small></div></div>
-   <div class="linebody"><div class="lmsg">🔔 สรุปยอดขาย${P.label} ${esc(U.shop)}<br>ยอดรวม <b>฿${fm(P.total)}</b> · เงินสด ฿${fm(P.cash)} · โอน ฿${fm(P.scan)} · ${P.n} บิล</div>
+   <div class="linebody">${!isOwner()?`<p style="color:#fff;font-size:13px;margin:0;text-align:center">ตัวอย่างแชท LINE ของเจ้าของร้าน (${esc(U.owner)}) · คนช่วยขายไม่ได้รับข้อความนี้</p>`:""}<div class="lmsg">🔔 สรุปยอดขาย${P.label} ${esc(U.shop)}<br>ยอดรวม <b>฿${fm(P.total)}</b> · เงินสด ฿${fm(P.cash)} · โอน ฿${fm(P.scan)} · ${P.n} บิล${(()=>{const m={};P.bills.forEach(b=>{const n=byName(b);m[n]=(m[n]||0)+b.total});const e=Object.entries(m);return e.length>1?"<br>👥 "+e.map(([n,v])=>`${esc(n)} ฿${fm(v)}`).join(" · "):""})()}</div>
    <div class="lmsg" style="padding:4px"><img id="cardimg" alt="การ์ดสรุปยอด${P.label}" src="${img}"></div><span class="ltime">${tm}</span>
    <div class="seg" style="background:#fff;margin:0">${[["day","รายวัน"],["week","รายวีค"],["month","รายเดือน"]].map(([k,t])=>`<button data-p="${k}" class="${k===p?"on":""}" style="color:${k===p?"#fff":"#c8125a"};background:${k===p?"#f4276b":"none"}">${t}</button>`).join("")}</div>
    <button class="bigbtn y" id="dl">⬇ บันทึกรูปการ์ด</button><p style="color:#fff;font-size:12.5px;margin:0;text-align:center">ยอดก่อนวันนี้เป็นข้อมูลตัวอย่าง · กดค้างที่รูปเพื่อบันทึกบนมือถือได้</p></div>`;
@@ -489,16 +511,26 @@ function assistant(){const f=ui.flow,o=f&&f.order;
    <div class="dock"><div class="chips">${ctx.map(([t,c])=>`<button class="chip ${c}" data-say="${esc(t)}">${esc(t)}</button>`).join("")}${SAMPLES.map(t=>`<button class="chip" data-say="${esc(t)}">${esc(t)}</button>`).join("")}</div>
    <div class="microw"><button class="mini" id="calcb">🧮<br>คิดเงินทอน</button><button class="mic${ui.listening||ui.cont?" live":""}" id="mic" aria-label="${ui.listening?"หยุดฟัง":"กดแล้วพูด"}">${MIC}</button><button class="mini" id="closeb">🌙<br>ปิดร้านวันนี้</button></div>
    <div class="hint" id="heard">${ui.needTap&&!speaking?'<b style="color:var(--g2);font-size:17px">👆 แตะตรงไหนก็ได้เพื่อตอบน้อง</b>':speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+esc(heard):"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน"}</div></div>`}
-function top(){const T=todayBills();return `<div class="top"><div style="display:flex;align-items:center;gap:10px">${AV()}<div style="flex:1;line-height:1.25"><b>${esc(U.shop)}</b><br><small style="opacity:.85">น้องนับเงิน · LINE ${esc(U.line_user_id.slice(0,9))}…</small></div><button class="sbtn" id="voiceb" style="background:none;color:#fff;border-color:#ffffff66">${D.voice?"🔊":"🔈"}</button></div>
+function top(){const T=todayBills();return `<div class="top"><div style="display:flex;align-items:center;gap:10px">${AV()}<div style="flex:1;line-height:1.25"><b>${esc(U.shop)}</b><br><small style="opacity:.9">${isOwner()?`👑 ${esc(U.owner)} · เจ้าของร้าน`:`🙋 ขายโดย ${esc(seller().name)} · คนช่วยขาย`}</small></div><button class="sbtn" id="voiceb" style="background:none;color:#fff;border-color:#ffffff66">${D.voice?"🔊":"🔈"}</button></div>
   <div class="seg"><button class="${ui.mode==="app"?"on":""}" data-mode="app">เปิดในแอปเต็มจอ</button><button class="${ui.mode==="bubble"?"on":""}" data-mode="bubble">ปุ่มลอยทับ TikTok</button></div>
   ${ui.mode==="app"?`<div class="stats"><div><b>฿${fm(sum(T))}</b><span>วันนี้</span></div><div><b>฿${fm(sum(T.filter(b=>b.pay==="cash")))}</b><span>เงินสด</span></div><div><b>฿${fm(sum(T.filter(b=>b.pay==="scan")))}</b><span>สแกน</span></div><div><b>${T.length}</b><span>บิล</span></div></div>`:""}</div>`}
-function menuPane(){return `<div class="pane"><div class="card"><h3>เมนูในร้าน (${D.menu.length})</h3>${D.menu.map(m=>`<div class="mi"><div><b>${esc(m.name)}</b><small>${m.opts&&m.opts.length?m.opts.map(o=>`${esc(o.n)} ${o.p}`).join(" · ")+(m.large?` · แก้วใหญ่ +${m.large}`:""):"฿"+m.price+" / "+esc(m.unit||"ที่")}</small></div><span><button class="sbtn" data-edit="${m.id}">แก้</button> <button class="sbtn" data-del="${m.id}" style="color:var(--red)">ลบ</button></span></div>`).join("")}</div>
+function teamCard(){const T=todayBills(),tot=id=>sum(T.filter(b=>(b.by&&b.by.id)===id));
+  return `<div class="card" style="margin-top:10px"><h3>👥 คนช่วยขาย</h3>
+  <p style="margin:0 0 8px;color:var(--mute);font-size:14.5px">ให้ลูก ญาติ หรือลูกจ้าง ขายแทนได้จากมือถือตัวเอง ไม่ต้องใช้ LINE · ยอดเข้าร้านนี้ สรุปเข้า LINE คุณ</p>
+  <div style="background:var(--mint);border-radius:14px;padding:10px;text-align:center"><small style="color:var(--mute)">รหัสร้าน</small><div style="font-size:38px;font-weight:700;letter-spacing:6px;color:var(--g2)">${esc(D.code)}</div></div>
+  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="sbtn" id="invite">📨 ส่งคำชวนทาง LINE</button><button class="sbtn" id="newcode">เปลี่ยนรหัส</button><button class="sbtn" id="handover">🔁 เปลี่ยนคนขาย (เครื่องนี้)</button></div>
+  ${(D.staff||[]).length?D.staff.map(x=>`<div class="mi"><div><b>${esc(x.name)}</b><small>${x.active?"ใช้งานได้":"ปิดสิทธิ์แล้ว"} · วันนี้ ฿${fm(tot(x.id))}</small></div><button class="sbtn" data-staff="${x.id}" style="${x.active?"color:var(--red)":""}">${x.active?"ปิดสิทธิ์":"เปิดสิทธิ์"}</button></div>`).join(""):'<p style="color:var(--mute);margin:8px 0 0;font-size:14.5px">ยังไม่มีคนช่วยขาย · ส่งรหัสร้านให้เขา แล้วให้กด "ฉันช่วยขาย" ตอนเข้าแอป</p>'}</div>`}
+function menuPane(){const own=isOwner();return `<div class="pane">${!own?`<div class="card" style="background:var(--mint)"><b>🙋 ${esc(seller().name)}</b> กำลังช่วยขายร้าน ${esc(U.shop)}<br><small style="color:var(--mute)">เพิ่ม/แก้เมนู ราคา และ PromptPay ได้เฉพาะเจ้าของร้าน</small></div>`:""}
+  <div class="card"><h3>เมนูในร้าน (${D.menu.length})</h3>${D.menu.map(m=>`<div class="mi"><div><b>${esc(m.name)}</b><small>${m.opts&&m.opts.length?m.opts.map(o=>`${esc(o.n)} ${o.p}`).join(" · ")+(m.large?` · แก้วใหญ่ +${m.large}`:""):"฿"+m.price+" / "+esc(m.unit||"ที่")}</small></div>${own?`<span><button class="sbtn" data-edit="${m.id}">แก้</button> <button class="sbtn" data-del="${m.id}" style="color:var(--red)">ลบ</button></span>`:""}</div>`).join("")}</div>
+  ${!own?`<div class="card" style="margin-top:10px"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sbtn" id="hf">🎙️ เปิดไมค์เองหลังน้องพูด: ${D.handsFree===false?"ปิด":"เปิด"}</button>${ui.seller?'<button class="sbtn" id="backowner">👑 กลับเป็นเจ้าของร้าน</button>':'<button class="sbtn" id="logout">ออกจากระบบ</button>'}</div></div></div>`:`
   <button class="bigbtn y" id="vmenu">🎤 เพิ่มเมนูด้วยเสียง</button>
   <div class="card" style="margin-top:10px"><h3>ตั้งค่าร้าน</h3><label class="l" for="pp">เบอร์ / เลขบัตร PromptPay</label><input class="f" id="pp" inputmode="numeric" value="${esc(D.promptpay)}">
-  <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="sbtn" id="savepp">บันทึก PromptPay</button><button class="sbtn" id="hf">🎙️ เปิดไมค์เองหลังน้องพูด: ${D.handsFree===false?"ปิด":"เปิด"}</button><button class="sbtn" id="reset">ล้างยอดวันนี้</button><button class="sbtn" id="logout">ออกจากระบบ</button></div></div></div>`}
+  <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="sbtn" id="savepp">บันทึก PromptPay</button><button class="sbtn" id="hf">🎙️ เปิดไมค์เองหลังน้องพูด: ${D.handsFree===false?"ปิด":"เปิด"}</button><button class="sbtn" id="reset">ล้างยอดวันนี้</button><button class="sbtn" id="logout">ออกจากระบบ</button></div>
+  <p style="margin:10px 0 0;font-size:14px;color:var(--mute)">แพ็กเกจ: ทดลองใช้ฟรี · เหลือ ${trialLeft()} วัน</p></div>${teamCard()}</div>`}`}
 function billsPane(){const T=todayBills().slice().reverse();return `<div class="pane"><div class="card"><h3>บิลวันนี้ · ฿${fm(sum(T))}</h3>${T.length?T.map(b=>`<div class="mi"><div><b>${b.lines.map(l=>esc(l.name)+" ×"+l.qty).join(", ")}</b><small>${new Date(b.at).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})} · ${payTh(b.pay)}${b.special?' <span class="tag">ราคาพิเศษ</span>':""}</small></div><b>฿${fm(b.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ยังไม่มีบิลวันนี้ ลองสั่งจากแท็บขายของ</p>`}</div>
   <button class="bigbtn" id="closeb2">🌙 ปิดร้านวันนี้ · ส่งสรุปเข้า LINE</button></div>`}
 function render(){if(!U){return login()}
+  if(D&&!staffActive()){app.innerHTML=`<div style="flex:1;display:grid;place-items:center;padding:24px;text-align:center"><div>${AV(90)}<h3>เจ้าของร้านปิดสิทธิ์แล้ว</h3><p style="color:var(--mute)">ติดต่อเจ้าของร้าน ${esc(U.owner)} ถ้าจะช่วยขายต่อ</p><button class="bigbtn" id="logout">ออกจากระบบ</button></div></div>`;$("#logout").onclick=()=>{LS.set("nnn_user",null);U=null;render()};return}
   if(ui.mode==="bubble"){app.innerHTML=top()+`<div class="feed" id="feed"><div class="vid"></div><div class="vidui"><div class="vside"><i></i>12.4K<i></i>842<i></i>แชร์</div><b>@streetfood.daily</b><span style="font-size:14px">ตำปูปลาร้าเจ้าดังหน้าตลาด 🔥 #ส้มตำ #สตรีทฟู้ด</span></div>
     <div class="bub${ui.listening?" live":""}" id="bub" style="left:${ui.bub.x}px;top:${ui.bub.y}px" role="button" aria-label="เปิดน้องนับเงิน"><img alt="" src="${LOGO}"></div>
     ${ui.bubOpen?`<div class="bubsheet"><div class="bubhead">${AV(32)}<b style="flex:1">น้องนับเงิน</b><button class="sbtn" id="bubx" style="background:none;color:#fff;border-color:#ffffff66">ย่อ</button></div>${assistant()}</div>`:""}</div>`;bindBub()}
@@ -521,7 +553,14 @@ function bind(){app.querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>hand
   app.querySelectorAll("[data-hb]").forEach(b=>b.onclick=()=>{ui.hist.back=Math.max(0,ui.hist.back+ +b.dataset.hb);render()});
   on("hsay",()=>{const h=ui.hist;sayStats(h.p,h.back)});
   on("hf",()=>{D.handsFree=D.handsFree===false;save();if(!D.handsFree&&ui.cont)stopCont();toast(D.handsFree?"น้องจะเปิดไมค์ให้เองหลังพูดจบ":"ต้องแตะไมค์เองทุกครั้ง");render()});
-  on("logout",()=>{LS.set("nnn_user",null);U=null;ui.flow=null;render()});on("bubx",()=>{ui.bubOpen=false;render()});
+  on("logout",()=>{if(ui.cont)stopCont();LS.set("nnn_user",null);U=null;ui.flow=null;ui.seller=null;render()});
+  on("invite",()=>{const t=`มาช่วยขายร้าน ${U.shop} ใน "น้องนับเงิน" กันนะ\n1) เปิด ${location.origin+location.pathname}\n2) กด "ฉันช่วยขาย"\n3) ใส่รหัสร้าน ${D.code} แล้วตั้งชื่อกับ PIN ของตัวเอง`;
+    if(navigator.share)navigator.share({text:t}).catch(()=>{});else{try{navigator.clipboard.writeText(t)}catch(e){}toast("คัดลอกคำชวนแล้ว เอาไปวางในแชท LINE ได้เลย")}});
+  on("newcode",()=>{D.code=newCode();save();render();toast("เปลี่ยนรหัสร้านแล้ว · รหัสเก่าใช้เข้าร้านไม่ได้แล้ว (คนที่เข้าแล้วยังใช้ได้)")});
+  app.querySelectorAll("[data-staff]").forEach(b=>b.onclick=()=>{const x=D.staff.find(y=>y.id===b.dataset.staff);x.active=!x.active;save();render();toast(x.active?`เปิดสิทธิ์ ${x.name} แล้ว`:`ปิดสิทธิ์ ${x.name} แล้ว · เขาจะขายร้านนี้ไม่ได้อีก`)});
+  on("handover",handover);
+  on("backowner",()=>{overlay(`<div class="sheet"><h3>กลับเป็นเจ้าของร้าน</h3><p style="margin:0 0 10px;color:var(--mute)">ของจริงจะให้ยืนยันด้วย LINE ของเจ้าของร้าน (${esc(U.owner)})</p><button class="bigbtn" id="bo" style="background:#06c755">LINE · ยืนยันตัวตน</button></div>`);
+    $("#bo").onclick=()=>{ui.seller=null;closeOv();render();toast("กลับเป็นเจ้าของร้านแล้ว")}});on("bubx",()=>{ui.bubOpen=false;render()});
   app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{D.menu=D.menu.filter(m=>m.id!==b.dataset.del);save();render()});
   app.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{const m=D.menu.find(x=>x.id===b.dataset.edit);
     overlay(`<div class="sheet"><h3>แก้เมนู</h3><label class="l" for="en">ชื่อเมนู</label><input class="f" id="en" value="${esc(m.name)}"><label class="l" for="ep">ราคา (บาท)${m.opts&&m.opts.length?" · ตัวเลือกแรก":""}</label><input class="f" id="ep" inputmode="decimal" value="${m.opts&&m.opts.length?m.opts[0].p:m.price}">
@@ -532,14 +571,40 @@ function bindBub(){const b=$("#bub"),feed=$("#feed");if(!b)return;let st=null,mo
   b.onpointermove=e=>{if(!st)return;const dx=e.clientX-st.x,dy=e.clientY-st.y;if(Math.abs(dx)+Math.abs(dy)>6)moved=true;if(!moved)return;
     const W=feed.clientWidth-66,H=feed.clientHeight-66;ui.bub.x=Math.max(0,Math.min(W,st.bx+dx));ui.bub.y=Math.max(0,Math.min(H,st.by+dy));b.style.left=ui.bub.x+"px";b.style.top=ui.bub.y+"px"};
   b.onpointerup=()=>{st=null;if(!moved){ui.bubOpen=!ui.bubOpen;render()}else{const W=feed.clientWidth-66;ui.bub.x=ui.bub.x>W/2?W-6:6;b.style.left=ui.bub.x+"px"}}}
+function pinPad(title,sub,onDone){let v="";overlay(`<div class="sheet" style="text-align:center"><h3>${title}</h3><p style="margin:0;color:var(--mute)">${sub}</p>
+   <div id="pdots" style="font-size:34px;letter-spacing:12px;margin:10px 0">○○○○</div>
+   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${["1","2","3","4","5","6","7","8","9","","0","⌫"].map(k=>k?`<button class="sbtn" data-k="${k}" style="font-size:24px;padding:12px">${k}</button>`:"<span></span>").join("")}</div></div>`);
+  document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{const k=b.dataset.k;if(k==="⌫")v=v.slice(0,-1);else if(v.length<4)v+=k;
+    $("#pdots").textContent="●".repeat(v.length)+"○".repeat(4-v.length);if(v.length===4)setTimeout(()=>onDone(v,()=>{v="";$("#pdots").textContent="○○○○"}),120)})}
+function handover(){const act=(D.staff||[]).filter(x=>x.active);
+  if(!act.length)return toast("ยังไม่มีคนช่วยขาย · ส่งรหัสร้านให้เขาเข้ามาก่อนนะคะ");
+  overlay(`<div class="sheet"><h3>ใครจะขายต่อ?</h3>${act.map(x=>`<button class="bigbtn y" data-ho="${x.id}" style="margin-top:8px">🙋 ${esc(x.name)}</button>`).join("")}<p style="margin:10px 0 0;color:var(--mute);font-size:14px">คนขายใส่ PIN ของตัวเอง · ยอดจะติดชื่อเขา</p></div>`);
+  document.querySelectorAll("[data-ho]").forEach(b=>b.onclick=()=>{const x=D.staff.find(y=>y.id===b.dataset.ho);
+    pinPad(`PIN ของ ${esc(x.name)}`,"ใส่รหัส 4 หลัก",(p,clear)=>{if(p!==x.pin){toast("PIN ไม่ถูก");return clear()}ui.seller={id:x.id,name:x.name};closeOv();ui.tab="sell";render();say(`สวัสดีค่ะ ${x.name} ขายต่อได้เลยค่ะ`)})})}
+/* helper joins with the shop code: finds the shop on this device (the real app looks it up in the cloud) */
+function joinShop(){overlay(`<div class="sheet"><h3>🙋 ฉันช่วยขาย</h3><p style="margin:0 0 8px;color:var(--mute)">ขอรหัสร้าน 6 หลักจากเจ้าของร้าน</p>
+   <label class="l" for="jc">รหัสร้าน</label><input class="f" id="jc" inputmode="numeric" maxlength="6" placeholder="เช่น 482913" style="font-size:24px;letter-spacing:4px">
+   <label class="l" for="jn">ชื่อของคุณ</label><input class="f" id="jn" placeholder="เช่น น้องมิ้น">
+   <button class="bigbtn" id="jgo" style="margin-top:12px">ต่อไป</button></div>`);
+  $("#jgo").onclick=()=>{const code=$("#jc").value.replace(/\D/g,""),name=$("#jn").value.trim();if(code.length!==6)return toast("รหัสร้านมี 6 หลัก");if(!name)return toast("ใส่ชื่อของคุณ");
+    let found=null;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!k.startsWith("nnn_shop_"))continue;const d=LS.get(k,null);if(d&&d.code===code){found={k,d};break}}
+    if(!found)return toast("ไม่เจอร้านที่ใช้รหัสนี้ · ลองถามเจ้าของร้านอีกครั้ง");
+    const shopId=found.k.slice(9),ids=LS.get("nnn_ids",{}),shopName=Object.keys(ids).find(n=>ids[n]===shopId)||"ร้าน",owner=(SHOPS.find(x=>x.name===shopName)||{}).owner||"เจ้าของร้าน";
+    const d=found.d;d.staff=d.staff||[];let st=d.staff.find(x=>x.name===name);
+    if(st&&!st.active)return toast("เจ้าของร้านปิดสิทธิ์ชื่อนี้แล้ว");
+    pinPad(st?`PIN ของ ${esc(name)}`:"ตั้ง PIN 4 หลัก",st?"ใส่รหัสที่เคยตั้งไว้":"ไว้ใช้ยืนยันตอนเปลี่ยนคนขาย",(p,clear)=>{
+      if(st&&st.pin!==p){toast("PIN ไม่ถูก");return clear()}
+      if(!st){st={id:"s"+Date.now(),name,pin:p,active:true,joined:new Date().toISOString()};d.staff.push(st);LS.set(found.k,d)}
+      U={role:"staff",shop:shopName,owner,line_user_id:shopId,staffId:st.id,name};LS.set("nnn_user",U);closeOv();load();ui.mode="app";ui.tab="sell";render();toast(`เข้าร้าน ${shopName} แล้ว`)})}}
 function login(){app.innerHTML=`<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;background:radial-gradient(circle at 50% 35%,#ffe3ec,#fff 70%)">
   <img alt="น้องนับเงิน" src="${LOGO}" style="width:min(280px,72%);aspect-ratio:1;border-radius:50%;box-shadow:0 12px 26px -8px #c8125a55">
   <p style="margin:0;color:var(--mute);text-align:center;font-size:17px">พูดสั่งขาย คิดเงิน ออก QR<br>ปิดร้านแล้วสรุปยอดเข้า LINE</p>
   <div style="width:100%;margin-top:28px"><button class="bigbtn" id="lineb" style="background:#06c755;font-size:19px;padding:16px">LINE · เข้าสู่ระบบด้วย LINE</button>
-  <button id="other" style="border:0;background:none;color:var(--mute);width:100%;margin-top:12px;font-size:14px">ลองเป็นร้านอื่น (ส้มตำป้าแดง)</button></div></div>`;
+  <button class="bigbtn y" id="joinb" style="margin-top:10px">🙋 ฉันช่วยขาย · ใส่รหัสร้าน</button>
+  <button id="other" style="border:0;background:none;color:var(--mute);width:100%;margin-top:12px;font-size:14px">ลองเป็นร้านอื่น (ส้มตำป้าแดง)</button></div></div>`;$("#joinb").onclick=joinShop;
   const go=i=>{$("#lineb").textContent="กำลังเชื่อมต่อ LINE…";setTimeout(()=>{const ids=LS.get("nnn_ids",{});const sh=SHOPS[i];
     ids[sh.name]=ids[sh.name]||"U"+Array.from({length:32},()=>"0123456789abcdef"[Math.random()*16|0]).join("");LS.set("nnn_ids",ids);
-    U={shop:sh.name,owner:sh.owner,line_user_id:ids[sh.name]};LS.set("nnn_user",U);load();ui.mode="app";ui.tab="sell";render();toast("เข้าสู่ระบบแล้ว · "+sh.name)},900)};
+    U={role:"owner",shop:sh.name,owner:sh.owner,line_user_id:ids[sh.name]};LS.set("nnn_user",U);load();ui.mode="app";ui.tab="sell";render();toast("เข้าสู่ระบบแล้ว · "+sh.name)},900)};
   $("#lineb").onclick=()=>go(0);$("#other").onclick=()=>go(1)}
 setInterval(()=>{const c=$("#clock");if(c)c.textContent=new Date().toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})},10000);
 $("#sidelogo").src=LOGO;$("#micnote").textContent=SR?(/claude\.(ai|site)|claudeusercontent/.test(location.host)?"ในหน้าที่เปิดผ่าน claude.ai ไมค์อาจถูกปิด ถ้าอยากพูดจริง ให้เปิดไฟล์ .html ใน Chrome":"แตะปุ่มไมค์สีชมพูแล้วพูดได้เลย (ครั้งแรกกดอนุญาตไมค์) · บน iPhone ใช้ Safari"):"เบราว์เซอร์นี้ไม่มีระบบฟังเสียง ใช้ปุ่มทดสอบได้ทุกฟังก์ชัน";
