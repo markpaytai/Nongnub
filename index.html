@@ -158,38 +158,68 @@ const sum=(a,f)=>a.reduce((s,b)=>s+(f?f(b):b.total),0);
 /* ---------- voice out ---------- */
 let thVoice=null;function pickVoice(){try{thVoice=speechSynthesis.getVoices().find(v=>/th/i.test(v.lang))||null}catch(e){}}
 try{pickVoice();speechSynthesis.onvoiceschanged=pickVoice}catch(e){}
-let sayId=0;
+let sayId=0,speaking=false,quietUntil=0;
 function say(t){const id=++sayId;
-  if(ui.listening&&rec){heard="";ui.auto=false;try{rec.abort()}catch(e){}ui.listening=false}   // never listen while talking
+  // one-shot mode: close the mic before talking. Hands-free mode keeps the mic session alive and just ignores what it hears while น้อง talks.
+  if(!ui.cont&&ui.listening&&rec){heard="";ui.auto=false;try{rec.abort()}catch(e){}ui.listening=false}
+  speaking=true;clearTimeout(silT);heard="";
   ui.conv.push({who:"bot",t});render();
-  let done=false;const after=()=>{if(done||id!==sayId)return;done=true;autoListen()};
+  let done=false;const after=()=>{if(done||id!==sayId)return;done=true;speaking=false;quietUntil=Date.now()+250;consumed=full;fresh=false;
+    if(ui.cont){if(!ui.listening)setTimeout(restartCont,200);hint()}else autoListen()};
   if(!D.voice){setTimeout(after,0);return}
   try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;
     u.onend=after;u.onerror=after;speechSynthesis.speak(u);
     setTimeout(()=>{if(!done){try{speechSynthesis.cancel()}catch(e){}after()}},1500+t.length*110)}   // backup: some browsers never fire onend
   catch(e){after()}}
-/* reopen the mic 0.2 s after น้อง finishes talking, so the shop can just answer */
-function autoListen(){const id=sayId;if(!ui.handsFree||D.handsFree===false||ui.listening||document.hidden)return;
+/* one-shot mode only: reopen the mic 0.2 s after น้อง finishes talking */
+function autoListen(){const id=sayId;if(!ui.handsFree||ui.listening||document.hidden)return;
   setTimeout(()=>{if(!ui.listening&&id===sayId&&!speechSynthesis.speaking)listen(true)},200)}
 function toast(t){const o=document.createElement("div");o.className="toast";o.textContent=t;scr.appendChild(o);setTimeout(()=>o.remove(),2400)}
-
 /* ---------- voice in ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,heard="",lastRaw="";
 function dropOld(raw){const c=x=>x.replace(/\s+/g,"");let out=raw;
   if(lastRaw){const a=c(raw),b=c(lastRaw);if(a.length>b.length&&a.startsWith(b)){let i=0,k=0;while(k<b.length&&i<raw.length){if(!/\s/.test(raw[i]))k++;i++}out=raw.slice(i)}}
   dropOld.raw=raw;return out.trim()}
-function listen(auto){if(ui.listening){ui.handsFree=false;try{rec.stop()}catch(e){}return}
-  if(!auto)ui.handsFree=true;   // a tap on the mic turns on hands-free talk; tapping while listening turns it off
+function hint(t){const x=$("#heard");if(!x)return;x.textContent=t||(speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+heard:"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน")}
+function listen(auto){
+  if(ui.listening||ui.cont){stopCont();return}            // tap while on = stop
   if(!SR){toast("เบราว์เซอร์นี้ไม่มีระบบฟังเสียง ใช้ปุ่มทดสอบแทนนะคะ");return}
+  if(D.handsFree!==false&&!auto){ui.handsFree=true;return startCont()}
+  if(!auto)ui.handsFree=false;
   try{speechSynthesis.cancel()}catch(e){}
   rec=new SR();rec.lang="th-TH";rec.interimResults=true;rec.maxAlternatives=1;heard="";
-  rec.onresult=e=>{heard=dropOld([...e.results].map(r=>r[0].transcript).join(""));const h=$("#heard");if(h)h.textContent="กำลังฟัง: "+heard};
+  rec.onresult=e=>{heard=dropOld([...e.results].map(r=>r[0].transcript).join(""));hint()};
   rec.onerror=e=>{ui.listening=false;if(e.error==="aborted")return;
     if(e.error==="not-allowed"||e.error==="service-not-allowed"){ui.handsFree=false;render();return toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}
     render();if(!ui.auto)toast("ไม่ได้ยินเสียง ลองอีกครั้งนะคะ")};
-  rec.onend=()=>{ui.listening=false;const h=heard.trim();heard="";if(h&&dropOld.raw)lastRaw=dropOld.raw;render();if(h)handle(h);else if(ui.auto){const x=$("#heard");if(x)x.textContent="เงียบไป เลยปิดไมค์ให้ค่ะ แตะไมค์เพื่อคุยต่อ"}};
+  rec.onend=()=>{ui.listening=false;const h=heard.trim();heard="";if(h&&dropOld.raw)lastRaw=dropOld.raw;render();if(h)handle(h)};
   ui.auto=!!auto;
   try{rec.start();ui.listening=true;render()}catch(e){toast("เปิดไมค์ไม่ได้ ใช้ปุ่มทดสอบแทนนะคะ")}}
+
+/* ---------- hands-free: ONE mic session that stays open ----------
+   Phones (iPhone Safari especially) won't let a page switch the mic on again without a tap,
+   so after the first tap we never switch it off. A pause of 1.2 s ends a sentence. */
+let full="",consumed="",fresh=false,silT=null,idleT=null;
+const nw=x=>x.replace(/\s+/g,"");
+function sliceNS(str,n){let i=0,k=0;while(k<n&&i<str.length){if(!/\s/.test(str[i]))k++;i++}return str.slice(i)}
+function newWords(){if(!consumed)return full.trim();const a=nw(full),b=nw(consumed);
+  if(a.startsWith(b))return sliceNS(full,b.length).trim();
+  if(fresh)return full.trim();                      // a new session that didn't repeat the old words
+  return a.length>b.length?sliceNS(full,b.length).trim():""}
+function startCont(){ui.cont=true;full="";consumed=lastRaw||"";fresh=true;openSession()}
+function openSession(){try{speechSynthesis.speaking||speechSynthesis.cancel()}catch(e){}
+  rec=new SR();rec.lang="th-TH";rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;
+  rec.onresult=e=>{full=[...e.results].map(r=>r[0].transcript).join("");
+    if(speaking||Date.now()<quietUntil){consumed=full;fresh=false;return}   // that was น้อง's own voice
+    heard=newWords();hint();clearTimeout(silT);if(heard)silT=setTimeout(commit,1200);armIdle()};
+  rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){stopCont();toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}};
+  rec.onend=()=>{ui.listening=false;if(heard)commit();if(ui.cont){lastRaw=full||lastRaw;setTimeout(restartCont,150)}else render()};
+  try{rec.start();ui.listening=true;render();hint();armIdle()}catch(e){ui.listening=false;ui.cont=false;render();hint("แตะไมค์เพื่อคุยต่อค่ะ")}}
+function restartCont(){if(!ui.cont||ui.listening)return;consumed=lastRaw;full="";fresh=true;openSession()}
+function commit(){clearTimeout(silT);const h=heard.trim();heard="";consumed=full;fresh=false;lastRaw=full;if(h)handle(h)}
+function stopCont(){ui.cont=false;ui.handsFree=false;clearTimeout(silT);clearTimeout(idleT);heard="";try{rec&&rec.stop()}catch(e){}ui.listening=false;render()}
+/* nobody has said anything for 2 minutes: switch the mic off to save battery */
+function armIdle(){clearTimeout(idleT);idleT=setTimeout(()=>{if(ui.cont&&!speaking){stopCont();hint("ไม่มีใครพูดสักพัก เลยปิดไมค์ให้ค่ะ แตะไมค์เพื่อคุยต่อ")}},120000)}
 
 /* ---------- understanding Thai orders ---------- */
 const NUMW={"หนึ่ง":1,"เดียว":1,"สอง":2,"สาม":3,"สี่":4,"ห้า":5,"หก":6,"เจ็ด":7,"แปด":8,"เก้า":9,"สิบ":10};
@@ -408,8 +438,8 @@ function assistant(){const f=ui.flow,o=f&&f.order;
   const ctx=ctxChips();
   return `<div class="body" id="conv">${ui.conv.slice(-14).map(m=>`<div class="msg ${m.who}">${esc(m.t)}</div>`).join("")}${bill}</div>
    <div class="dock"><div class="chips">${ctx.map(([t,c])=>`<button class="chip ${c}" data-say="${esc(t)}">${esc(t)}</button>`).join("")}${SAMPLES.map(t=>`<button class="chip" data-say="${esc(t)}">${esc(t)}</button>`).join("")}</div>
-   <div class="microw"><button class="mini" id="calcb">🧮<br>คิดเงินทอน</button><button class="mic${ui.listening?" live":""}" id="mic" aria-label="${ui.listening?"หยุดฟัง":"กดแล้วพูด"}">${MIC}</button><button class="mini" id="closeb">🌙<br>ปิดร้านวันนี้</button></div>
-   <div class="hint" id="heard">${ui.listening?"กำลังฟัง… พูดได้เลย":"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน"}</div></div>`}
+   <div class="microw"><button class="mini" id="calcb">🧮<br>คิดเงินทอน</button><button class="mic${ui.listening||ui.cont?" live":""}" id="mic" aria-label="${ui.listening?"หยุดฟัง":"กดแล้วพูด"}">${MIC}</button><button class="mini" id="closeb">🌙<br>ปิดร้านวันนี้</button></div>
+   <div class="hint" id="heard">${speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+esc(heard):"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน"}</div></div>`}
 function top(){const T=todayBills();return `<div class="top"><div style="display:flex;align-items:center;gap:10px">${AV()}<div style="flex:1;line-height:1.25"><b>${esc(U.shop)}</b><br><small style="opacity:.85">น้องนับเงิน · LINE ${esc(U.line_user_id.slice(0,9))}…</small></div><button class="sbtn" id="voiceb" style="background:none;color:#fff;border-color:#ffffff66">${D.voice?"🔊":"🔈"}</button></div>
   <div class="seg"><button class="${ui.mode==="app"?"on":""}" data-mode="app">เปิดในแอปเต็มจอ</button><button class="${ui.mode==="bubble"?"on":""}" data-mode="bubble">ปุ่มลอยทับ TikTok</button></div>
   ${ui.mode==="app"?`<div class="stats"><div><b>฿${fm(sum(T))}</b><span>วันนี้</span></div><div><b>฿${fm(sum(T.filter(b=>b.pay==="cash")))}</b><span>เงินสด</span></div><div><b>฿${fm(sum(T.filter(b=>b.pay==="scan")))}</b><span>สแกน</span></div><div><b>${T.length}</b><span>บิล</span></div></div>`:""}</div>`}
@@ -437,7 +467,7 @@ function bind(){app.querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>hand
   app.querySelectorAll("[data-hp]").forEach(b=>b.onclick=()=>{ui.hist={p:b.dataset.hp,back:0};render()});
   app.querySelectorAll("[data-hb]").forEach(b=>b.onclick=()=>{ui.hist.back=Math.max(0,ui.hist.back+ +b.dataset.hb);render()});
   on("hsay",()=>{const h=ui.hist;sayStats(h.p,h.back)});
-  on("hf",()=>{D.handsFree=D.handsFree===false;save();toast(D.handsFree?"น้องจะเปิดไมค์ให้เองหลังพูดจบ":"ต้องแตะไมค์เองทุกครั้ง");render()});
+  on("hf",()=>{D.handsFree=D.handsFree===false;save();if(!D.handsFree&&ui.cont)stopCont();toast(D.handsFree?"น้องจะเปิดไมค์ให้เองหลังพูดจบ":"ต้องแตะไมค์เองทุกครั้ง");render()});
   on("logout",()=>{LS.set("nnn_user",null);U=null;ui.flow=null;render()});on("bubx",()=>{ui.bubOpen=false;render()});
   app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{D.menu=D.menu.filter(m=>m.id!==b.dataset.del);save();render()});
   app.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{const m=D.menu.find(x=>x.id===b.dataset.edit);
