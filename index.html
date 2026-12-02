@@ -158,7 +158,7 @@ const sum=(a,f)=>a.reduce((s,b)=>s+(f?f(b):b.total),0);
 /* ---------- voice out ---------- */
 let thVoice=null;function pickVoice(){try{thVoice=speechSynthesis.getVoices().find(v=>/th/i.test(v.lang))||null}catch(e){}}
 try{pickVoice();speechSynthesis.onvoiceschanged=pickVoice}catch(e){}
-let sayId=0,speaking=false,quietUntil=0;
+let sayId=0,speaking=false,quietUntil=0,micReleased=null;
 function say(t){const id=++sayId;
   // one-shot mode: close the mic before talking. Hands-free mode keeps the mic session alive and just ignores what it hears while น้อง talks.
   if(!ui.cont&&ui.listening&&rec){heard="";ui.auto=false;try{rec.abort()}catch(e){}ui.listening=false}
@@ -173,7 +173,7 @@ function say(t){const id=++sayId;
       const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;u.volume=1;
       u.onend=after;u.onerror=after;speechSynthesis.speak(u);try{speechSynthesis.resume()}catch(e){}}
     catch(e){after()}};
-  if(wait)setTimeout(speakNow,wait);else speakNow();
+  if(wait){let go=false;const g=()=>{if(go)return;go=true;setTimeout(speakNow,300)};micReleased=g;setTimeout(g,900)}else speakNow();
   setTimeout(()=>{if(!done){try{speechSynthesis.cancel()}catch(e){}after()}},wait+1500+t.length*110)}   // backup: some browsers never fire onend
 /* iPhone only lets a page talk after a tap has "unlocked" speech once */
 let ttsUnlocked=false;
@@ -223,7 +223,7 @@ function openSession(auto){try{speechSynthesis.speaking||speechSynthesis.cancel(
     heard=newWords();hint();clearTimeout(silT);if(heard)silT=setTimeout(commit,1200);armIdle()};
   const r=rec;let started=false;r.onstart=()=>{started=true;ui.needTap=false};
   r.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){if(auto)return needTap();stopCont();toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}};
-  r.onend=()=>{if(r!==rec)return;ui.listening=false;if(heard)commit();if(ui.cont&&!ui.paused&&!ui.needTap){lastRaw=full||lastRaw;setTimeout(()=>restartCont(true),150)}else render()};
+  r.onend=()=>{if(micReleased){const g=micReleased;micReleased=null;g()}if(r!==rec)return;ui.listening=false;if(heard)commit();if(ui.cont&&!ui.paused&&!ui.needTap){lastRaw=full||lastRaw;setTimeout(()=>restartCont(true),150)}else render()};
   try{r.start();ui.listening=true;render();hint();armIdle()}catch(e){ui.listening=false;if(auto)return needTap();ui.cont=false;render();hint("แตะไมค์เพื่อคุยต่อค่ะ")}
   // the phone may refuse to switch the mic on by itself: then ask for one tap anywhere
   if(auto)setTimeout(()=>{if(r===rec&&!started&&ui.cont&&!speaking)needTap()},1500)}
@@ -509,7 +509,11 @@ function bind(){app.querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>hand
   app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{ui.tab=b.dataset.tab;if(ui.tab==="bills")ui.hist={p:"day",back:0};render()});
   const on=(id,f)=>{const e=$("#"+id);if(e)e.onclick=f};
   on("mic",()=>listen());on("calcb",openCalc);on("closeb",()=>handle("ปิดร้าน"));on("closeb2",()=>{ui.tab="sell";handle("ปิดร้าน")});
-  on("voiceb",()=>{D.voice=!D.voice;save();toast(D.voice?"เปิดเสียงน้องนับเงินแล้ว":"ปิดเสียงแล้ว (ยังแสดงข้อความ)");render()});
+  on("voiceb",()=>{D.voice=!D.voice;save();render();
+    if(!D.voice)return toast("ปิดเสียงแล้ว (ยังแสดงข้อความ)");
+    pickVoice();const v=thVoice;
+    try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance("สวัสดีค่ะ น้องนับเงินพูดได้แล้วค่ะ");u.lang="th-TH";if(v)u.voice=v;u.volume=1;speechSynthesis.speak(u)}catch(e){}
+    toast(v?`เปิดเสียงแล้ว · เสียง ${v.name}`:"เปิดเสียงแล้ว · เครื่องนี้ไม่มีเสียงภาษาไทย")});
   on("vmenu",()=>{ui.tab="sell";ui.flow={type:"menuAsk"};say("บอกชื่อเมนูกับราคาได้เลยค่ะ เช่น โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10")});
   on("savepp",()=>{const v=$("#pp").value.replace(/\D/g,"");if(v.length!==10&&v.length!==13)return toast("ใส่เบอร์ 10 หลัก หรือเลขบัตร 13 หลัก");D.promptpay=v;save();toast("บันทึก PromptPay แล้ว")});
   on("reset",()=>{D.bills=D.bills.filter(b=>b.demo||todayKey(b.at)!==todayKey(new Date()));save();toast("ล้างยอดวันนี้แล้ว");render()});
