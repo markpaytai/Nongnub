@@ -162,16 +162,23 @@ let sayId=0,speaking=false,quietUntil=0;
 function say(t){const id=++sayId;
   // one-shot mode: close the mic before talking. Hands-free mode keeps the mic session alive and just ignores what it hears while น้อง talks.
   if(!ui.cont&&ui.listening&&rec){heard="";ui.auto=false;try{rec.abort()}catch(e){}ui.listening=false}
-  speaking=true;clearTimeout(silT);heard="";
-  if(ui.cont&&D.voice&&ui.listening){ui.paused=true;try{rec.abort()}catch(e){}ui.listening=false}
+  speaking=true;clearTimeout(silT);heard="";let wait=0;
+  if(ui.cont&&D.voice&&ui.listening){ui.paused=true;try{rec.abort()}catch(e){}ui.listening=false;wait=350}   // give the phone a moment to switch from mic to speaker
   ui.conv.push({who:"bot",t});render();
   let done=false;const after=()=>{if(done||id!==sayId)return;done=true;speaking=false;quietUntil=Date.now()+250;consumed=full;fresh=false;
     if(ui.cont){ui.paused=false;if(!ui.listening)setTimeout(()=>restartCont(true),200);hint()}else autoListen()};
   if(!D.voice){setTimeout(after,0);return}
-  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;
-    u.onend=after;u.onerror=after;speechSynthesis.speak(u);
-    setTimeout(()=>{if(!done){try{speechSynthesis.cancel()}catch(e){}after()}},1500+t.length*110)}   // backup: some browsers never fire onend
-  catch(e){after()}}
+  const speakNow=()=>{if(id!==sayId)return;
+    try{if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel();   // Safari: cancel() right before speak() can swallow the speech
+      const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;u.volume=1;
+      u.onend=after;u.onerror=after;speechSynthesis.speak(u);try{speechSynthesis.resume()}catch(e){}}
+    catch(e){after()}};
+  if(wait)setTimeout(speakNow,wait);else speakNow();
+  setTimeout(()=>{if(!done){try{speechSynthesis.cancel()}catch(e){}after()}},wait+1500+t.length*110)}   // backup: some browsers never fire onend
+/* iPhone only lets a page talk after a tap has "unlocked" speech once */
+let ttsUnlocked=false;
+function unlockTTS(){if(ttsUnlocked)return;ttsUnlocked=true;try{const u=new SpeechSynthesisUtterance("");u.volume=0;speechSynthesis.speak(u)}catch(e){}}
+document.addEventListener("pointerdown",unlockTTS,true);document.addEventListener("touchend",unlockTTS,true);
 /* one-shot mode only: reopen the mic 0.2 s after น้อง finishes talking */
 function autoListen(){const id=sayId;if(!ui.handsFree||ui.listening||document.hidden)return;
   setTimeout(()=>{if(!ui.listening&&id===sayId&&!speechSynthesis.speaking)listen(true)},200)}
@@ -291,6 +298,9 @@ function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who
   if(/^(ขอ|ช่วย)?เพิ่ม/.test(s.replace(/\s+/g,""))&&!parseOrder(t).lines.length&&cleanName(parseMenu(t).name))return startMenu(t);
   if(statsQuery(s))return;
   if(/(ทอน|เครื่องคิดเลข)/.test(s)){render();return openCalc()}
+  if(/(หยุดฟัง|ปิดไมค์|พักไมค์|หยุดก่อน)/.test(s)){ui.conv.pop();if(ui.cont)stopCont();render();return hint("พักไมค์แล้วค่ะ แตะไมค์เมื่อจะขายต่อ")}
+  /* standby: no bill open and no menu name heard = chatter around the stall. Stay quiet. */
+  if(!parseOrder(t).lines.length){ui.conv.pop();render();return hint(`รอออเดอร์อยู่ค่ะ (ไม่เจอชื่อเมนูใน “${t.slice(0,40)}”)`)}
   startOrder(t)}
 function startOrder(t){const o=parseOrder(t);
   if(!o.lines.length){ui.flow=null;return say("ไม่เจอเมนูในร้านค่ะ ลองพูดชื่อเมนูอีกครั้ง หรือไปเพิ่มเมนูที่แท็บเมนูได้ค่ะ")}
