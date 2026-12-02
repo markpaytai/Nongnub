@@ -64,6 +64,20 @@ button{font:inherit;color:inherit;cursor:pointer}
 .nav button{border:0;background:none;padding:8px 0 10px;font-size:13px;color:var(--mute)}
 .nav button.on{color:var(--g2);font-weight:600;box-shadow:inset 0 3px 0 var(--g)}
 .pane{flex:1;overflow-y:auto;padding:12px}
+.hseg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.hseg button{border:2px solid var(--line);background:#fff;border-radius:14px;padding:10px 4px;font:600 16px Prompt,sans-serif;color:var(--ink)}
+.hseg button.on{background:var(--g);border-color:var(--g);color:#fff}
+.hbig{text-align:center;padding:6px 0 2px}.hbig small{display:block;color:var(--mute);font-size:15px}.hbig b{font-size:46px;line-height:1.1;color:var(--g2)}
+.hcmp{display:inline-block;margin-top:4px;padding:2px 10px;border-radius:999px;font-size:14px;font-weight:600}
+.hcmp.up{background:#e3f7e8;color:#167a35}.hcmp.dn{background:#ffe8e3;color:#b3361b}
+.hgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px}.hgrid div{background:var(--mint);border-radius:12px;padding:8px 4px;text-align:center}
+.hgrid b{display:block;font-size:19px}.hgrid span{font-size:13px;color:var(--mute)}
+.bars{display:flex;align-items:flex-end;gap:4px;height:130px;padding-top:8px}
+.bars div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:11px;color:var(--mute)}
+.bars i{display:block;width:100%;background:var(--g);border-radius:6px 6px 2px 2px;min-height:2px}
+.bars div.today i{background:var(--y,#ffc21a)}
+.topi{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:16px}
+.topi em{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--mint);display:grid;place-items:center;font-weight:700;color:var(--g2);flex:none}
 .card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:12px 14px;margin-bottom:10px}
 .card h3{margin:0 0 6px;font-size:17px}
 .mi{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px dashed var(--line)}
@@ -131,7 +145,7 @@ const DEFMENU=[{id:"m1",name:"ชาเย็น",price:40,unit:"แก้ว",a
 let U=LS.get("nnn_user",null),D=null,ui={mode:"app",tab:"sell",conv:[],flow:null,listening:false,bubOpen:false,bub:{x:290,y:420},await:null};
 const key=()=>"nnn_shop_"+U.line_user_id;
 function load(){D=LS.get(key(),null);if(!D){D={menu:DEFMENU.map(m=>({...m})),bills:seedHistory(),promptpay:"0812345678",voice:true};save()}
-  ui.conv=[{who:"bot",t:`สวัสดีค่ะ ${U.owner} วันนี้ขายอะไรดีคะ กดไมค์แล้วพูดได้เลย หรือกดปุ่มทดสอบด้านล่างก็ได้ค่ะ`}]}
+  ui.conv=[{who:"bot",t:`สวัสดีค่ะ ${U.owner} วันนี้ขายอะไรดีคะ กดไมค์แล้วพูดได้เลย หรือกดปุ่มทดสอบด้านล่างก็ได้ค่ะ`}];dailyRecap()}
 function save(){LS.set(key(),D)}
 function seedHistory(){const out=[],now=new Date();let s=U.line_user_id.split("").reduce((a,c)=>a*31+c.charCodeAt(0)>>>0,7)||7;const r=()=>(s=s*16807%2147483647)/2147483647;
   const items=DEFMENU;for(let d=1;d<=34;d++){const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()-d,9,0);const n=8+Math.floor(r()*14);
@@ -200,6 +214,7 @@ function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who
     if(f.type==="close"){if(NO.test(s)){ui.flow=null;return say("โอเคค่ะ ยังไม่ปิดร้าน")}if(YES.test(s))return doClose();return say("ปิดร้านเลยไหมคะ ตอบว่า ใช่ หรือ ไม่ใช่ ค่ะ")}}
   if(/ปิดร้าน/.test(s))return askClose();
   if(/เพิ่มเมนู/.test(s))return startMenu(t);
+  if(statsQuery(s))return;
   if(/(ทอน|เครื่องคิดเลข)/.test(s)){render();return openCalc()}
   startOrder(t)}
 function startOrder(t){const o=parseOrder(t);
@@ -261,6 +276,56 @@ function openCalc(){let total=ui.flow&&ui.flow.order?tot(ui.flow.order):(todayBi
   $("#ov").querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{got=String(+b.dataset.q);draw()});
   $("#ov").querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{const k=b.dataset.k;got=k==="C"?"":k==="⌫"?got.slice(0,-1):(got+k).slice(0,7);draw()})}
 
+/* ---------- sales history ---------- */
+const DAY=864e5;
+const sod=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
+function range(p,back){const n=new Date(),t=sod(n);let s,e,label,prev;
+  if(p==="day"){s=new Date(t.getTime()-back*DAY);e=new Date(s.getTime()+DAY);label=back===0?"วันนี้":back===1?"เมื่อวาน":thD(s);prev="เมื่อวาน"}
+  else if(p==="week"){const m=new Date(t);m.setDate(t.getDate()-((t.getDay()+6)%7)-7*back);s=m;e=new Date(m);e.setDate(m.getDate()+7);label=back===0?"อาทิตย์นี้":back===1?"อาทิตย์ที่แล้ว":"สัปดาห์ "+thD(s);prev="อาทิตย์ที่แล้ว"}
+  else{s=new Date(t.getFullYear(),t.getMonth()-back,1);e=new Date(t.getFullYear(),t.getMonth()-back+1,1);label=back===0?"เดือนนี้":back===1?"เดือนที่แล้ว":s.toLocaleDateString("th-TH",{month:"long",year:"numeric"});prev="เดือนที่แล้ว"}
+  return {p,s,e,label,prev}}
+function stats(R){const bills=D.bills.filter(b=>{const d=new Date(b.at);return d>=R.s&&d<R.e});const items={};
+  bills.forEach(b=>b.lines.forEach(l=>{const k=l.name;items[k]=items[k]||{name:k,unit:l.unit||"",qty:0,total:0};items[k].qty+=l.qty;items[k].total+=l.total}));
+  return {bills,n:bills.length,total:sum(bills),cash:sum(bills.filter(b=>b.pay==="cash")),scan:sum(bills.filter(b=>b.pay==="scan")),top:Object.values(items).sort((a,b)=>b.total-a.total)}}
+/* compare to the same stretch of the previous period (e.g. Mon–Wed this week vs Mon–Wed last week) */
+function compare(p){const R=range(p,0),P=range(p,1),now=new Date();const cut=new Date(P.s.getTime()+(Math.min(now,R.e)-R.s));
+  const a=stats(R).total,b=stats({s:P.s,e:p==="day"?P.e:cut}).total;return b>0?Math.round((a-b)/b*100):null}
+function sayStats(p,back){const R=range(p,back),S=stats(R);
+  if(!S.n)return say(`${R.label}ยังไม่มียอดขายค่ะ`);
+  let t=`${R.label}ขายได้ ${fm(S.total)} บาท ${S.n} บิล เงินสด ${fm(S.cash)} โอน ${fm(S.scan)}`;
+  if(S.top[0])t+=` ขายดีสุด ${S.top[0].name} ${S.top[0].qty} ${S.top[0].unit||"ที่"}`;
+  if(back===0&&p!=="day"){const c=compare(p);if(c!==null)t+=c>=0?` มากกว่า${R.prev}ช่วงเดียวกัน ${c}%`:` น้อยกว่า${R.prev}ช่วงเดียวกัน ${-c}%`}
+  say(t+" ค่ะ")}
+const ASK=/(ขายได้|ยอด|รายได้|ได้เงิน|ได้กี่บาท|เท่าไหร่|เท่าไร|ขายดี)/;
+function statsQuery(s){if(!ASK.test(s)||/(เพิ่มเมนู)/.test(s))return false;
+  if(parseOrder(s).lines.length&&!/(ขายได้|ยอด|ขายดี)/.test(s))return false;
+  let p="day",back=0;
+  if(/เมื่อวานซืน/.test(s))back=2;else if(/เมื่อวาน/.test(s))back=1;
+  if(/(อาทิตย์|สัปดาห์|วีค)/.test(s)){p="week";back=/(ที่แล้ว|ก่อน)/.test(s)?1:0}
+  if(/เดือน/.test(s)){p="month";back=/(ที่แล้ว|ก่อน)/.test(s)?1:0}
+  ui.hist={p,back};sayStats(p,back);return true}
+/* first open of the day: tell yesterday's total (and last week's on Monday, last month's on the 1st) */
+function dailyRecap(){const k="nnn_recap_"+U.line_user_id,today=todayKey(new Date());if(LS.get(k,"")===today)return;LS.set(k,today);
+  const y=stats(range("day",1));const parts=[];
+  if(y.n)parts.push(`เมื่อวานขายได้ ${fm(y.total)} บาท ${y.n} บิล`);
+  const n=new Date();if(n.getDay()===1){const w=stats(range("week",1));if(w.n)parts.push(`อาทิตย์ที่แล้วรวม ${fm(w.total)} บาท`)}
+  if(n.getDate()===1){const m=stats(range("month",1));if(m.n)parts.push(`เดือนที่แล้วรวม ${fm(m.total)} บาท`)}
+  if(parts.length)ui.conv.push({who:"bot",t:"📊 "+parts.join(" · ")+" อยากรู้ยอดเมื่อไหร่ ถามได้เลยค่ะ เช่น “วันนี้ขายได้เท่าไหร่”"})}
+function histPane(){const h=ui.hist||(ui.hist={p:"day",back:0}),R=range(h.p,h.back),S=stats(R),c=h.back===0&&h.p!=="day"?compare(h.p):null;
+  let bars="";
+  if(h.p!=="day"){const days=[];for(let d=new Date(R.s);d<R.e;d=new Date(d.getTime()+DAY))days.push(new Date(d));
+    const vals=days.map(d=>stats({s:d,e:new Date(d.getTime()+DAY)}).total),mx=Math.max(1,...vals),tk=todayKey(new Date());
+    bars=`<div class="card"><h3>${h.p==="week"?"รายวันในอาทิตย์":"รายวันในเดือน"}</h3><div class="bars">${days.map((d,i)=>`<div class="${todayKey(d)===tk?"today":""}" title="${thD(d)} ฿${fm(vals[i])}"><i style="height:${Math.round(vals[i]/mx*100)}%"></i>${h.p==="week"?["อา","จ","อ","พ","พฤ","ศ","ส"][d.getDay()]:(d.getDate()%5===1||days.length<10?d.getDate():"")}</div>`).join("")}</div></div>`}
+  const list=h.p==="day"?`<div class="card"><h3>บิล (${S.n})</h3>${S.n?S.bills.slice().reverse().map(b=>`<div class="mi"><div><b>${b.lines.map(l=>esc(l.name)+" ×"+l.qty).join(", ")}</b><small>${new Date(b.at).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})} · ${payTh(b.pay)}${b.special?' <span class="tag">ราคาพิเศษ</span>':""}</small></div><b>฿${fm(b.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ไม่มีบิล</p>`}</div>`:"";
+  return `<div class="pane"><div class="hseg">${[["day","วัน"],["week","อาทิตย์"],["month","เดือน"]].map(([k,t])=>`<button data-hp="${k}" class="${h.p===k?"on":""}">${t}</button>`).join("")}</div>
+  <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><button class="sbtn" data-hb="1" aria-label="ก่อนหน้า">◀</button><b style="font-size:18px">${esc(R.label)}</b><button class="sbtn" data-hb="-1" ${h.back===0?"disabled":""} aria-label="ถัดไป">▶</button></div>
+   <div class="hbig"><small>ยอดขาย</small><b>฿${fm(S.total)}</b>${c!==null?`<br><span class="hcmp ${c>=0?"up":"dn"}">${c>=0?"▲":"▼"} ${Math.abs(c)}% เทียบ${R.prev}ช่วงเดียวกัน</span>`:""}</div>
+   <div class="hgrid"><div><b>${S.n}</b><span>บิล</span></div><div><b>฿${fm(S.cash)}</b><span>เงินสด</span></div><div><b>฿${fm(S.scan)}</b><span>โอน</span></div></div>
+   <button class="bigbtn y" id="hsay" style="margin-top:10px">🔊 ให้น้องอ่านยอดให้ฟัง</button></div>
+  ${bars}
+  <div class="card"><h3>ขายดี</h3>${S.top.length?S.top.slice(0,5).map((t,i)=>`<div class="topi"><em>${i+1}</em><span style="flex:1">${esc(t.name)} <small style="color:var(--mute)">${t.qty} ${esc(t.unit||"ที่")}</small></span><b>฿${fm(t.total)}</b></div>`).join(""):`<p style="color:var(--mute);margin:0">ยังไม่มีข้อมูล</p>`}</div>
+  ${list}${h.p==="day"&&h.back===0?`<button class="bigbtn" id="closeb2">🌙 ปิดร้านวันนี้ · ส่งสรุปเข้า LINE</button>`:""}</div>`}
+
 /* ---------- LINE summary card ---------- */
 function period(p){const n=new Date(),s0=new Date(n.getFullYear(),n.getMonth(),n.getDate());let s=s0,label="รายวัน";
   if(p==="week"){s=new Date(s0);s.setDate(s0.getDate()-((s0.getDay()+6)%7));label="รายสัปดาห์"}if(p==="month"){s=new Date(n.getFullYear(),n.getMonth(),1);label="รายเดือน"}
@@ -298,7 +363,7 @@ async function openLine(p){closeOv();const L=document.createElement("div");L.cla
 
 /* ---------- screens ---------- */
 const MIC=`<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
-const SAMPLES=["ชาเย็น 2 แก้ว หวานน้อย ลูกค้าโอน","ตำไทย 1 ตำปูปลาร้า 1","กาแฟเย็นแก้วนี้เด็กไม่เอาหวาน คิด 30 บาท โอน","อเมริกาโน่เย็น 1 กาแฟร้อน 2 เงินสด","เพิ่มเมนู โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10","โกโก้เย็น 2 แก้วใหญ่ สแกน","ปิดร้าน"];
+const SAMPLES=["ชาเย็น 2 แก้ว หวานน้อย ลูกค้าโอน","ตำไทย 1 ตำปูปลาร้า 1","กาแฟเย็นแก้วนี้เด็กไม่เอาหวาน คิด 30 บาท โอน","อเมริกาโน่เย็น 1 กาแฟร้อน 2 เงินสด","เพิ่มเมนู โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10","โกโก้เย็น 2 แก้วใหญ่ สแกน","วันนี้ขายได้เท่าไหร่","อาทิตย์นี้ขายได้เท่าไหร่","เดือนที่แล้วได้เท่าไหร่","ปิดร้าน"];
 function ctxChips(){const f=ui.flow;if(!f)return [];
   if(f.type==="confirm"||f.type==="menu"||f.type==="close")return [["ใช่","k"],["ไม่ใช่","n"]];
   if(f.type==="special")return [["ใช่","k"],["ไม่ใช่ เอาปกติ","n"]];
@@ -325,17 +390,20 @@ function render(){if(!U){return login()}
   if(ui.mode==="bubble"){app.innerHTML=top()+`<div class="feed" id="feed"><div class="vid"></div><div class="vidui"><div class="vside"><i></i>12.4K<i></i>842<i></i>แชร์</div><b>@streetfood.daily</b><span style="font-size:14px">ตำปูปลาร้าเจ้าดังหน้าตลาด 🔥 #ส้มตำ #สตรีทฟู้ด</span></div>
     <div class="bub${ui.listening?" live":""}" id="bub" style="left:${ui.bub.x}px;top:${ui.bub.y}px" role="button" aria-label="เปิดน้องนับเงิน"><img alt="" src="${LOGO}"></div>
     ${ui.bubOpen?`<div class="bubsheet"><div class="bubhead">${AV(32)}<b style="flex:1">น้องนับเงิน</b><button class="sbtn" id="bubx" style="background:none;color:#fff;border-color:#ffffff66">ย่อ</button></div>${assistant()}</div>`:""}</div>`;bindBub()}
-  else{app.innerHTML=top()+(ui.tab==="sell"?assistant():ui.tab==="menu"?menuPane():billsPane())+`<nav class="nav">${[["sell","🛒 ขายของ"],["menu","📋 เมนู"],["bills","🧾 บิลวันนี้"]].map(([k,t])=>`<button data-tab="${k}" class="${ui.tab===k?"on":""}">${t}</button>`).join("")}</nav>`}
+  else{app.innerHTML=top()+(ui.tab==="sell"?assistant():ui.tab==="menu"?menuPane():histPane())+`<nav class="nav">${[["sell","🛒 ขายของ"],["bills","📊 ยอดขาย"],["menu","📋 เมนู"]].map(([k,t])=>`<button data-tab="${k}" class="${ui.tab===k?"on":""}">${t}</button>`).join("")}</nav>`}
   bind();const c=$("#conv");if(c)c.scrollTop=c.scrollHeight}
 function bind(){app.querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>handle(b.dataset.say));
   app.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{ui.mode=b.dataset.mode;ui.bubOpen=false;render()});
-  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{ui.tab=b.dataset.tab;render()});
+  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{ui.tab=b.dataset.tab;if(ui.tab==="bills")ui.hist={p:"day",back:0};render()});
   const on=(id,f)=>{const e=$("#"+id);if(e)e.onclick=f};
   on("mic",listen);on("calcb",openCalc);on("closeb",()=>handle("ปิดร้าน"));on("closeb2",()=>{ui.tab="sell";handle("ปิดร้าน")});
   on("voiceb",()=>{D.voice=!D.voice;save();toast(D.voice?"เปิดเสียงน้องนับเงินแล้ว":"ปิดเสียงแล้ว (ยังแสดงข้อความ)");render()});
   on("vmenu",()=>{ui.tab="sell";ui.flow={type:"menuAsk"};say("บอกชื่อเมนูกับราคาได้เลยค่ะ เช่น โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10")});
   on("savepp",()=>{const v=$("#pp").value.replace(/\D/g,"");if(v.length!==10&&v.length!==13)return toast("ใส่เบอร์ 10 หลัก หรือเลขบัตร 13 หลัก");D.promptpay=v;save();toast("บันทึก PromptPay แล้ว")});
   on("reset",()=>{D.bills=D.bills.filter(b=>b.demo||todayKey(b.at)!==todayKey(new Date()));save();toast("ล้างยอดวันนี้แล้ว");render()});
+  app.querySelectorAll("[data-hp]").forEach(b=>b.onclick=()=>{ui.hist={p:b.dataset.hp,back:0};render()});
+  app.querySelectorAll("[data-hb]").forEach(b=>b.onclick=()=>{ui.hist.back=Math.max(0,ui.hist.back+ +b.dataset.hb);render()});
+  on("hsay",()=>{const h=ui.hist;sayStats(h.p,h.back)});
   on("logout",()=>{LS.set("nnn_user",null);U=null;ui.flow=null;render()});on("bubx",()=>{ui.bubOpen=false;render()});
   app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{D.menu=D.menu.filter(m=>m.id!==b.dataset.del);save();render()});
   app.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{const m=D.menu.find(x=>x.id===b.dataset.edit);
