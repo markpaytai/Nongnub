@@ -163,9 +163,10 @@ function say(t){const id=++sayId;
   // one-shot mode: close the mic before talking. Hands-free mode keeps the mic session alive and just ignores what it hears while น้อง talks.
   if(!ui.cont&&ui.listening&&rec){heard="";ui.auto=false;try{rec.abort()}catch(e){}ui.listening=false}
   speaking=true;clearTimeout(silT);heard="";
+  if(ui.cont&&D.voice&&ui.listening){ui.paused=true;try{rec.abort()}catch(e){}ui.listening=false}
   ui.conv.push({who:"bot",t});render();
   let done=false;const after=()=>{if(done||id!==sayId)return;done=true;speaking=false;quietUntil=Date.now()+250;consumed=full;fresh=false;
-    if(ui.cont){if(!ui.listening)setTimeout(restartCont,200);hint()}else autoListen()};
+    if(ui.cont){ui.paused=false;if(!ui.listening)setTimeout(()=>restartCont(true),200);hint()}else autoListen()};
   if(!D.voice){setTimeout(after,0);return}
   try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\n/g," "));u.lang="th-TH";if(thVoice)u.voice=thVoice;u.rate=1.05;
     u.onend=after;u.onerror=after;speechSynthesis.speak(u);
@@ -180,8 +181,9 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,h
 function dropOld(raw){const c=x=>x.replace(/\s+/g,"");let out=raw;
   if(lastRaw){const a=c(raw),b=c(lastRaw);if(a.length>b.length&&a.startsWith(b)){let i=0,k=0;while(k<b.length&&i<raw.length){if(!/\s/.test(raw[i]))k++;i++}out=raw.slice(i)}}
   dropOld.raw=raw;return out.trim()}
-function hint(t){const x=$("#heard");if(!x)return;x.textContent=t||(speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+heard:"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน")}
+function hint(t){const x=$("#heard");if(!x)return;x.textContent=t||(ui.needTap&&!speaking?"👆 แตะตรงไหนก็ได้เพื่อตอบน้อง":speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+heard:"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน")}
 function listen(auto){
+  if(ui.needTap&&ui.cont){ui.needTap=false;return restartCont(false)}
   if(ui.listening||ui.cont){stopCont();return}            // tap while on = stop
   if(!SR){toast("เบราว์เซอร์นี้ไม่มีระบบฟังเสียง ใช้ปุ่มทดสอบแทนนะคะ");return}
   if(D.handsFree!==false&&!auto){ui.handsFree=true;return startCont()}
@@ -206,18 +208,25 @@ function newWords(){if(!consumed)return full.trim();const a=nw(full),b=nw(consum
   if(a.startsWith(b))return sliceNS(full,b.length).trim();
   if(fresh)return full.trim();                      // a new session that didn't repeat the old words
   return a.length>b.length?sliceNS(full,b.length).trim():""}
-function startCont(){ui.cont=true;full="";consumed=lastRaw||"";fresh=true;openSession()}
-function openSession(){try{speechSynthesis.speaking||speechSynthesis.cancel()}catch(e){}
+function startCont(){ui.cont=true;ui.needTap=false;ui.paused=false;full="";consumed=lastRaw||"";fresh=true;openSession(false)}
+function openSession(auto){try{speechSynthesis.speaking||speechSynthesis.cancel()}catch(e){}
   rec=new SR();rec.lang="th-TH";rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;
   rec.onresult=e=>{full=[...e.results].map(r=>r[0].transcript).join("");
     if(speaking||Date.now()<quietUntil){consumed=full;fresh=false;return}   // that was น้อง's own voice
     heard=newWords();hint();clearTimeout(silT);if(heard)silT=setTimeout(commit,1200);armIdle()};
-  rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){stopCont();toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}};
-  rec.onend=()=>{ui.listening=false;if(heard)commit();if(ui.cont){lastRaw=full||lastRaw;setTimeout(restartCont,150)}else render()};
-  try{rec.start();ui.listening=true;render();hint();armIdle()}catch(e){ui.listening=false;ui.cont=false;render();hint("แตะไมค์เพื่อคุยต่อค่ะ")}}
-function restartCont(){if(!ui.cont||ui.listening)return;consumed=lastRaw;full="";fresh=true;openSession()}
+  const r=rec;let started=false;r.onstart=()=>{started=true;ui.needTap=false};
+  r.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){if(auto)return needTap();stopCont();toast("ไมค์ถูกปิดในหน้านี้ ใช้ปุ่มทดสอบแทนได้เลย")}};
+  r.onend=()=>{if(r!==rec)return;ui.listening=false;if(heard)commit();if(ui.cont&&!ui.paused&&!ui.needTap){lastRaw=full||lastRaw;setTimeout(()=>restartCont(true),150)}else render()};
+  try{r.start();ui.listening=true;render();hint();armIdle()}catch(e){ui.listening=false;if(auto)return needTap();ui.cont=false;render();hint("แตะไมค์เพื่อคุยต่อค่ะ")}
+  // the phone may refuse to switch the mic on by itself: then ask for one tap anywhere
+  if(auto)setTimeout(()=>{if(r===rec&&!started&&ui.cont&&!speaking)needTap()},1500)}
+function restartCont(auto){if(!ui.cont||ui.listening||speaking)return;consumed=lastRaw;full="";fresh=true;openSession(auto)}
+function needTap(){ui.listening=false;ui.needTap=true;try{rec&&rec.abort()}catch(e){}render()}
+/* one tap anywhere on the screen re-opens the mic (counts as the tap the phone wants) */
+document.addEventListener("pointerdown",e=>{if(!ui.needTap||!ui.cont)return;if(e.target.closest&&e.target.closest("#mic"))return;
+  ui.needTap=false;restartCont(false)},true);
 function commit(){clearTimeout(silT);const h=heard.trim();heard="";consumed=full;fresh=false;lastRaw=full;if(h)handle(h)}
-function stopCont(){ui.cont=false;ui.handsFree=false;clearTimeout(silT);clearTimeout(idleT);heard="";try{rec&&rec.stop()}catch(e){}ui.listening=false;render()}
+function stopCont(){ui.cont=false;ui.needTap=false;ui.paused=false;ui.handsFree=false;clearTimeout(silT);clearTimeout(idleT);heard="";try{rec&&rec.stop()}catch(e){}ui.listening=false;render()}
 /* nobody has said anything for 2 minutes: switch the mic off to save battery */
 function armIdle(){clearTimeout(idleT);idleT=setTimeout(()=>{if(ui.cont&&!speaking){stopCont();hint("ไม่มีใครพูดสักพัก เลยปิดไมค์ให้ค่ะ แตะไมค์เพื่อคุยต่อ")}},120000)}
 
@@ -229,7 +238,7 @@ function norm(t){t=String(t).toLowerCase().replace(/[๐-๙]/g,c=>"๐๑๒๓
 /* yes / no in everyday speech: "อ๋อ บันทึกได้เลย คอนเฟิร์ม" is a yes, "ไม่ต้องบันทึก" is a no */
 function yn(s){const x=String(s).toLowerCase().replace(/\s+/g,"");
   if(/(ไม่ใช่|ไม่ถูก|ไม่เอา|ไม่ได้|ไม่ต้อง|ไม่บันทึก|ไม่ยืนยัน|ยกเลิก|ผิด|เอาปกติ|ราคาปกติ|แก้ใหม่|^no$|^nope)/.test(x))return -1;
-  if(/(ใช่|โอเค|ok|ถูก|ได้|ยืนยัน|ตกลง|เอา|บันทึก|เซฟ|save|คอนเฟิร์ม|confirm|ชัวร์|แน่นอน|จัดไป|จัดเลย|เยส|yes|อือ|อืม|ครับ|คับ|ค่ะ|คะ|จ้า|จ้ะ|ฮะ|โอ)/.test(x))return 1;
+  if(/(ใช่|โอเค|ok|ถูก|ได้|ยืนยัน|ตกลง|เอา|บันทึก|เซฟ|save|คอนเฟิร์ม|confirm|ชัวร์|แน่นอน|จัดไป|จัดเลย|เยส|yes|อือ|อืม|ครับ|คับ|ค่ะ|คะ|จ้า|จ้ะ|ฮะ)/.test(x))return 1;
   if(/ไม่/.test(x))return -1;return 0}
 const YES={test:s=>yn(s)===1},NO={test:s=>yn(s)===-1};
 const SCAN=/(โอน|สแกน|คิวอาร์|qr|พร้อมเพย์|พร้อมเพ)/,CASH=/(เงินสด|จ่ายสด|สด|cash|แบงก์|เหรียญ)/;
@@ -264,7 +273,10 @@ function handle(text){const t=String(text).trim();if(!t)return;ui.conv.push({who
       ui.flow=null;if(o.pay)return goPay(o);return askPay(o)}
     if(f.type==="askPay"){if(SCAN.test(s)){f.order.pay="scan";return goPay(f.order)}if(CASH.test(s)){f.order.pay="cash";return goPay(f.order)}return say("จ่ายเงินสดหรือสแกนคะ")}
     if(f.type==="pay"){if(/(รับ|ได้|เรียบร้อย|แล้ว|โอเค|ok)/.test(s))return finish(f.order);if(/(ยกเลิก|ไม่)/.test(s)){ui.flow=null;closeOv();return say("ยกเลิกบิลแล้วค่ะ")}return say("รับเงินแล้วบอกว่า รับเงินแล้ว ได้เลยค่ะ")}
-    if(f.type==="menu"){if(NO.test(s)){ui.flow=null;return say("ยกเลิกการเพิ่มเมนูค่ะ")}if(YES.test(s))return saveMenu(f.item);return startMenu(t)}
+    if(f.type==="menu"){const nx=parseMenu(t),isNew=/เพิ่ม|เมนู/.test(s)||(nx.name&&nx.price&&nx.name!==f.item.name);
+      if(isNew&&nx.name&&nx.name!==f.item.name){saveMenu(f.item,true);return startMenu(t,`บันทึก${f.item.name}แล้วค่ะ ต่อไป `)}
+      if(NO.test(s)&&!(nx.name&&nx.price)){ui.flow=null;return say("ยกเลิกการเพิ่มเมนูค่ะ")}
+      if(YES.test(s)&&!(nx.name&&nx.price))return saveMenu(f.item);return startMenu(t)}
     if(f.type==="menuAsk")return startMenu(t);
     if(f.type==="menuPrice"){if(NO.test(s)||/ยกเลิก/.test(s)){ui.flow=null;return say("ยกเลิกการเพิ่มเมนูค่ะ")}
       if(/\d/.test(s))return startMenu(f.name+" "+t.replace(/[^\d.\sก-๙+]/g," ").replace(/^.*?(?=(ร้อน|เย็น|ปั่น|เล็ก|กลาง|ธรรมดา|พิเศษ|\d))/,""));return say(`บอกราคา${f.name}เป็นตัวเลขได้เลยค่ะ เช่น 40 บาท`)}
@@ -298,13 +310,13 @@ function parseMenu(t){let s=String(t).replace(/[๐-๙]/g,c=>"๐๑๒๓๔�
   const opts=[...rest.matchAll(new RegExp("("+OPT+")\\s*(\\d+)","g"))].map(m=>({n:m[1],p:+m[2]}));
   const price=opts.length?opts[0].p:+((rest.match(/\d+/)||[])[0]||0);
   return {id:"m"+Date.now(),name,price,opts,large,unit:/ตำ|ข้าว|ผัด|จาน/.test(name)?"จาน":"แก้ว"}}
-function startMenu(t){const m=parseMenu(t);
+function startMenu(t,pre){pre=pre||"";const m=parseMenu(t);
   if(!m.name){ui.flow={type:"menuAsk"};return say("บอกชื่อเมนูกับราคาได้เลยค่ะ เช่น โกโก้ ร้อน 35 เย็น 40 ปั่น 45 แก้วใหญ่บวก 10")}
   if(!m.price){ui.flow={type:"menuPrice",name:m.name};return say(`เมนู${m.name} ราคาเท่าไหร่คะ`)}
   ui.flow={type:"menu",item:m};const desc=m.opts.length?m.opts.map(o=>`${o.n} ${o.p}`).join(" "):`${m.price} บาท`;
-  say(`ได้เมนู${m.name} ${desc}${m.large?` แก้วใหญ่บวก ${m.large}`:""} บันทึกเลยไหมคะ`)}
-function saveMenu(m){const i=D.menu.findIndex(x=>x.name===m.name);if(i>=0)D.menu[i]={...m,id:D.menu[i].id};else D.menu.push(m);save();ui.flow=null;
-  say(`บันทึกเมนู${m.name}แล้วค่ะ สั่งขายได้เลย`)}
+  say(`${pre}ได้เมนู${m.name} ${desc}${m.large?` แก้วใหญ่บวก ${m.large}`:""} บันทึกเลยไหมคะ หรือบอกเมนูต่อไปได้เลยค่ะ`)}
+function saveMenu(m,quiet){const i=D.menu.findIndex(x=>x.name===m.name);if(i>=0)D.menu[i]={...m,id:D.menu[i].id};else D.menu.push(m);save();ui.flow=null;
+  if(!quiet)say(`บันทึกเมนู${m.name}แล้วค่ะ จะเพิ่มอีกก็บอกได้เลย หรือสั่งขายได้เลยค่ะ`)}
 function askClose(){ui.flow={type:"close"};say("ยืนยันปิดร้านวันนี้ แล้วส่งสรุปยอดเข้า LINE นะคะ")}
 function doClose(){ui.flow=null;say("รับทราบค่ะ รอสรุปยอดแป๊บนึงนะคะ");
   overlay(`<div style="margin:auto;text-align:center;color:#fff"><div class="spin" style="margin:0 auto 12px"></div>กำลังสรุปยอดของ ${esc(U.shop)}…</div>`,"center");
@@ -439,7 +451,7 @@ function assistant(){const f=ui.flow,o=f&&f.order;
   return `<div class="body" id="conv">${ui.conv.slice(-14).map(m=>`<div class="msg ${m.who}">${esc(m.t)}</div>`).join("")}${bill}</div>
    <div class="dock"><div class="chips">${ctx.map(([t,c])=>`<button class="chip ${c}" data-say="${esc(t)}">${esc(t)}</button>`).join("")}${SAMPLES.map(t=>`<button class="chip" data-say="${esc(t)}">${esc(t)}</button>`).join("")}</div>
    <div class="microw"><button class="mini" id="calcb">🧮<br>คิดเงินทอน</button><button class="mic${ui.listening||ui.cont?" live":""}" id="mic" aria-label="${ui.listening?"หยุดฟัง":"กดแล้วพูด"}">${MIC}</button><button class="mini" id="closeb">🌙<br>ปิดร้านวันนี้</button></div>
-   <div class="hint" id="heard">${speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+esc(heard):"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน"}</div></div>`}
+   <div class="hint" id="heard">${ui.needTap&&!speaking?'<b style="color:var(--g2);font-size:17px">👆 แตะตรงไหนก็ได้เพื่อตอบน้อง</b>':speaking?"น้องกำลังพูด… เดี๋ยวฟังต่อให้เองค่ะ":ui.listening?(heard?"กำลังฟัง: "+esc(heard):"กำลังฟัง… พูดได้เลย"):"แตะไมค์แล้วพูด หรือกดปุ่มทดสอบด้านบน"}</div></div>`}
 function top(){const T=todayBills();return `<div class="top"><div style="display:flex;align-items:center;gap:10px">${AV()}<div style="flex:1;line-height:1.25"><b>${esc(U.shop)}</b><br><small style="opacity:.85">น้องนับเงิน · LINE ${esc(U.line_user_id.slice(0,9))}…</small></div><button class="sbtn" id="voiceb" style="background:none;color:#fff;border-color:#ffffff66">${D.voice?"🔊":"🔈"}</button></div>
   <div class="seg"><button class="${ui.mode==="app"?"on":""}" data-mode="app">เปิดในแอปเต็มจอ</button><button class="${ui.mode==="bubble"?"on":""}" data-mode="bubble">ปุ่มลอยทับ TikTok</button></div>
   ${ui.mode==="app"?`<div class="stats"><div><b>฿${fm(sum(T))}</b><span>วันนี้</span></div><div><b>฿${fm(sum(T.filter(b=>b.pay==="cash")))}</b><span>เงินสด</span></div><div><b>฿${fm(sum(T.filter(b=>b.pay==="scan")))}</b><span>สแกน</span></div><div><b>${T.length}</b><span>บิล</span></div></div>`:""}</div>`}
